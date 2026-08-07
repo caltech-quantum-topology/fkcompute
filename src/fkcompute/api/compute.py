@@ -250,6 +250,11 @@ def _fk_compute(
                 with open(out_base + "_inversion.json", "w") as f:
                     json.dump(inversion, f)
 
+        # The search may return a cyclic shift and/or flip of the input braid.
+        # The sign assignment is only valid for that variant, so everything
+        # downstream has to use it rather than the braid we were handed.
+        computed_braid = inversion["braid"] if inversion and "braid" in inversion else braid
+
         # Step 2: ILP data
         if ilp is not None and ilp_file is not None:
             raise ValueError(
@@ -274,7 +279,7 @@ def _fk_compute(
             if inversion is None:
                 raise ValueError("Inversion data is required for ILP calculation")
             ilp = _generate_ilp(
-                braid,
+                computed_braid,
                 degree=degree,
                 inversion_data=inversion["inversion_data"],
                 outfile=ilp_file_base + ".csv",
@@ -282,7 +287,7 @@ def _fk_compute(
             )
             if ilp is None:
                 raise SignAssignmentError(
-                    f"The sign assignment is not valid for braid {braid} at degree "
+                    f"The sign assignment is not valid for braid {computed_braid} at degree "
                     f"{degree}; the ILP system is unbounded or infeasible."
                 )
             logger.debug("ILP data calculated")
@@ -310,9 +315,6 @@ def _fk_compute(
         if _progress_callback and fk_task is not None:
             _progress_callback.update_fk_progress(estimated_points, estimated_points)
             _progress_callback.complete_fk_computation(len(fk_result.get("terms", [])))
-
-        # Get the braid that was actually used
-        computed_braid = inversion["braid"] if inversion and "braid" in inversion else braid
 
         # Extract number of components from the braid
         braid_states = BraidStates(computed_braid)
