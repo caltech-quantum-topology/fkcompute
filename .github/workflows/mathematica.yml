@@ -1,0 +1,14 @@
+name: Mathematica bridge
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libflint-dev
+      - run: python -m pip install pytest numpy highspy pyyaml typer
+      - run: make -C cpp main
+      - run: PATH="$PWD/cpp:$PATH" PYTHONPATH=src python -m pytest -q tests/test_mathematica_bridge.py
