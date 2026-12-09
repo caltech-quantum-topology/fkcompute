@@ -10,6 +10,7 @@ void printUsage(const char* program_name) {
     std::cout << "  output_file  Output JSON filename (without .json extension)\n";
     std::cout << "\nOptions:\n";
     std::cout << "  --threads N  Number of computation engines/threads to use (default: 1)\n";
+    std::cout << "  --export-states  Write lattice-state factors to the output path for CUDA evaluation\n";
     std::cout << "  --verbose    Show detailed configuration information\n";
     std::cout << "  --help       Show this help message\n";
     std::cout << "\nExamples:\n";
@@ -99,12 +100,15 @@ int main(int argc, char* argv[]) {
     // Parse command line arguments
     std::string input_file = argv[1];
     std::string output_file = argv[2];
+    bool export_states = false;
     bool verbose = false;
     int num_threads = 1;
 
     for (int i = 3; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--verbose") {
+        if (arg == "--export-states") {
+            export_states = true;
+        } else if (arg == "--verbose") {
             verbose = true;
         } else if (arg == "--threads") {
             if (i + 1 < argc) {
@@ -136,7 +140,7 @@ int main(int argc, char* argv[]) {
     std::cout << "FK Computation Tool\n";
     std::cout << "===================\n";
     std::cout << "Input file: " << input_file << ".csv\n";
-    std::cout << "Output file: " << output_file << ".json\n";
+    std::cout << "Output file: " << output_file << (export_states ? "" : ".json") << "\n";
     std::cout << "Threads: " << num_threads << "\n\n";
 
     try {
@@ -148,7 +152,7 @@ int main(int argc, char* argv[]) {
         // Perform computation
         std::cout << "Starting FK computation...\n";
 
-        computation.compute(input_file, output_file, num_threads);
+        computation.compute(input_file, output_file, num_threads, export_states);
 
 
         auto end_time = std::chrono::high_resolution_clock::now();
@@ -164,7 +168,7 @@ int main(int argc, char* argv[]) {
         }
 
         // Show output information
-        std::cout << "\n📄 Results written to: " << output_file << ".json\n";
+        std::cout << "\n📄 Results written to: " << output_file << (export_states ? "" : ".json") << "\n";
 
     } catch (const std::exception& e) {
         std::cerr << "\n❌ Error: " << e.what() << "\n";

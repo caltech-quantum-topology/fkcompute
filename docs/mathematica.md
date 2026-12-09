@@ -66,9 +66,12 @@ result = FK[{1, -2, 1, -2}, 31, "Backend" -> "Auto", "ReturnType" -> "Associatio
 result["metadata"]["backend"]
 ```
 
-The CUDA kernel supports the prepared figure-eight state sum at degrees 1–64.
-`"CUDA"` requires a matching input and device. `"Auto"` falls back to CPU when
-either is unavailable. `"CPU"` selects OpenMP. Omitting the option or using
+CUDA evaluates bounded FK state sums for knots and multicomponent links. The
+CPU enumerates the same lattice points as OpenMP and reconstructs the exact
+integer coefficients. Memory usage grows with the component degree grid and
+the range of Laurent powers. The common figure-eight presentation also has a
+specialized kernel for degrees 1–64. `"CUDA"` requires the matching native
+helpers and a compatible device. `"Auto"` can fall back to CPU. `"CPU"` selects OpenMP. Omitting the option or using
 `Automatic` inherits the Python default (CPU) or the config file setting.
 An explicit option on `FK["run.json", ...]` overrides the file setting for every
 job. Config files use lowercase `backend` values. Batch failures appear under

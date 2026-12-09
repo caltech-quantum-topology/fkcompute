@@ -6,6 +6,12 @@ Compute the FK invariant of braid closures (knot theory) via a Python orchestrat
 - CLI: `fk`
 - Backend executable: `fk_main` (bundled into the wheel)
 
+On Linux with NVIDIA CUDA, install both packages from this checkout with
+`python -m pip install . ./cuda`. Select `backend="cuda"` in Python,
+`--backend cuda` on the CLI, or `"Backend" -> "CUDA"` in Mathematica.
+The GPU evaluates bounded state sums for knots and multicomponent links.
+For example, `fk([1, 1], 8, backend="cuda")` computes the Hopf link.
+
 ## Documentation
 
 **Full documentation:** https://caltech-quantum-topology.github.io/fkcompute/

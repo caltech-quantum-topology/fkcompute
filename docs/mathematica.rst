@@ -57,8 +57,8 @@ GPU selection
 
 With the matching Linux CUDA helper installed in the selected Python environment
 (build both packages with ``python -m pip install . ./cuda``), use
-``FK[{1,-2,1,-2}, 31, "Backend" -> "CUDA"]``. The prepared figure-eight state
-sum is supported through degree 64. Use ``"Auto"`` for CPU fallback, or
+``FK[{1,-2,1,-2}, 31, "Backend" -> "CUDA"]``. CUDA supports bounded FK state sums
+for knots and links, subject to memory and transform size. Use ``"Auto"`` for CPU fallback, or
 ``"CPU"`` to force OpenMP. The default ``Automatic`` inherits the Python or file
 setting. An explicit backend overrides all jobs in a config call. Inspect
 ``result["metadata"]["backend"]`` with ``"ReturnType" -> "Association"``.

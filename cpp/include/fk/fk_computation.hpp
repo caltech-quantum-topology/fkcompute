@@ -74,7 +74,7 @@ public:
    * into this engine's running result.
    * @param angles Input angle vector
    */
-  void computeForAngles(const std::vector<int> &angles);
+  void computeForAngles(const std::vector<int> &angles, std::ostream *states = nullptr);
 
   /**
    * Get the current accumulated result
@@ -140,6 +140,9 @@ private:
       crossing_factor_cache_;
   mutable std::shared_mutex crossing_factor_mutex_;
 
+  struct Factor { int component, upper, lower, length, start; bool inverse; };
+  Factor crossing(int index) const;
+
   void computeNumericalAssignments(const std::vector<int> &angles);
 
   std::shared_ptr<const PolynomialType>
@@ -190,7 +193,7 @@ public:
    */
   void compute(const std::string &input_filename,
                const std::string &output_filename,
-               int num_threads = 1);
+               int num_threads = 1, bool export_states = false);
 
   /**
    * Run computation with custom configuration
@@ -200,7 +203,7 @@ public:
    */
   void compute(const FKConfiguration &config,
                const std::string &output_filename,
-               int num_threads = 1);
+               int num_threads = 1, bool export_states = false);
 
   /**
    * Get the last computed result

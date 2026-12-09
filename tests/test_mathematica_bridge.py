@@ -49,14 +49,20 @@ def test_inversion_request_is_independent_of_degree(mode):
     assert _handle_inversion({**request, "degree": 0}) == result
 
 
-def test_backend_config_override(tmp_path):
+def test_backend_config_override(tmp_path, monkeypatch):
+    from fkcompute.infra import cuda
+
+    def unavailable(*args):
+        raise cuda.CudaUnavailable("missing CUDA helper")
+
+    monkeypatch.setattr(cuda, "compute_cuda", unavailable)
     from fkcompute.mathematica_bridge import _handle_config
 
     job = {"braid": [1, 1, 1], "degree": 2, "backend": "cuda"}
     path = tmp_path / "config.json"
     request = {"config": str(path)}
     path.write_text(json.dumps(job))
-    with pytest.raises(RuntimeError, match="figure-eight"):
+    with pytest.raises(RuntimeError, match="missing CUDA helper"):
         _handle_config(request)
     assert _handle_config({**request, "backend": "auto"})["metadata"]["backend"] == "cpu"
     path.write_text(json.dumps({"computations": [dict(job, name="a"), dict(job, name="b")]}))

@@ -225,7 +225,7 @@ FKComputationEngine::FKComputationEngine(const FKConfiguration &config)
 }
 
 
-void FKComputationEngine::computeForAngles(const std::vector<int> &angles) {
+void FKComputationEngine::computeForAngles(const std::vector<int> &angles, std::ostream *states) {
   computeNumericalAssignments(angles);
   //
   // Calculate power accumulators
@@ -323,6 +323,18 @@ void FKComputationEngine::computeForAngles(const std::vector<int> &angles) {
     max_x_degrees[n] = config_.degree - x_power_accumulator[n];
   }
 
+  if (states) {
+    *states << initial_coefficient << ' ' << q_power_accumulator;
+    for (int x : x_power_accumulator) *states << ' ' << x;
+    for (int i = 0; i < config_.crossings; ++i) {
+      auto f = crossing(i);
+      *states << ' ' << f.component << ' ' << f.upper << ' ' << f.lower
+              << ' ' << f.length << ' ' << f.start << ' ' << f.inverse;
+    }
+    *states << '\n';
+    return;
+  }
+
   // Accumulate result
   PolynomialType poly(config_.components, 0);
   poly.setCoefficient(q_power_accumulator, x_power_accumulator,
@@ -339,6 +351,20 @@ void FKComputationEngine::computeNumericalAssignments(
       numerical_assignments_[i][j] =
           computeDotProduct(config_.variable_assignments[i][j], angles);
     }
+  }
+}
+
+FKComputationEngine::Factor FKComputationEngine::crossing(int index) const {
+  const auto &matrix = config_.crossing_matrices[index];
+  auto value = [&](int n) { return numerical_assignments_[matrix[n][0]][matrix[n][1]]; };
+  int i = value(0), j = value(1), ip = value(2), jp = value(3);
+  int top = config_.top_crossing_components[index], bottom = config_.bottom_crossing_components[index];
+  switch (config_.crossing_relation_types[index]) {
+    case 1: return {bottom, i, i-jp, i-jp, j+1, false};
+    case 2: return {bottom, i, jp, jp-i, j-jp+i+1, true};
+    case 3: return {top, j, ip, ip-j, i-ip+j+1, true};
+    case 4: return {top, j, j-ip, j-ip, i+1, false};
+    default: throw std::runtime_error("Invalid crossing relation");
   }
 }
 
@@ -363,73 +389,12 @@ FKComputationEngine::crossingFactor(const std::vector<int> &max_x_degrees) {
   // Single pass: process each crossing once with both binomial and Pochhammer
   for (int crossing_index = 0; crossing_index < config_.crossings;
        ++crossing_index) {
-    const auto &crossing_matrix = config_.crossing_matrices[crossing_index];
-    const int relation_type = config_.crossing_relation_types[crossing_index];
-
-    // Extract parameters once
-    const int param_i =
-        numerical_assignments_[crossing_matrix[0][0]][crossing_matrix[0][1]];
-    const int param_j =
-        numerical_assignments_[crossing_matrix[1][0]][crossing_matrix[1][1]];
-    const int param_ip =
-        numerical_assignments_[crossing_matrix[2][0]][crossing_matrix[2][1]];
-    const int param_jp =
-        numerical_assignments_[crossing_matrix[3][0]][crossing_matrix[3][1]];
-
-    const int top_comp = config_.top_crossing_components[crossing_index];
-    const int bottom_comp = config_.bottom_crossing_components[crossing_index];
-    // Apply binomial and Pochhammer operations based on relation type
-    PolynomialType factor(config_.components, 0);
-    switch (relation_type) {
-    case 1: {
-      // Binomial part
-      const QPolynomialType binomial = QBinomial(param_i, param_i - param_jp);
-
-      // Pochhammer part
-      const PolynomialType poch(
-          qpochhammer_xq_q(param_i - param_jp, param_j + 1), config_.components,
-          bottom_comp);
-      factor = poch * binomial;
-      break;
-    }
-    case 2: {
-      // Binomial part
-      auto binomial = QBinomial(param_i, param_jp);
-
-      // Pochhammer part
-      const PolynomialType poch(
-          inverse_qpochhammer_xq_q(param_jp - param_i,
-                                   param_j - param_jp + param_i + 1,
-                                   max_x_degrees[bottom_comp]),
-          config_.components, bottom_comp);
-      factor = poch * binomial;
-      break;
-    }
-    case 3: {
-      // Binomial part
-      auto binomial = QBinomial(param_j, param_ip);
-
-      // Pochhammer part
-      const PolynomialType poch(
-          inverse_qpochhammer_xq_q(param_ip - param_j,
-                                   param_i - param_ip + param_j + 1,
-                                   max_x_degrees[top_comp]),
-          config_.components, top_comp);
-      factor = poch * binomial;
-      break;
-    }
-    case 4: {
-      // Binomial part
-      const QPolynomialType binomial = QBinomial(param_j, param_j - param_ip);
-
-      // Pochhammer part
-      const PolynomialType poch(
-          qpochhammer_xq_q(param_j - param_ip, param_i + 1), config_.components,
-          top_comp);
-      factor = poch * binomial;
-      break;
-    }
-    }
+    auto f = crossing(crossing_index);
+    auto poch = f.inverse
+        ? inverse_qpochhammer_xq_q(f.length, f.start, max_x_degrees[f.component])
+        : qpochhammer_xq_q(f.length, f.start);
+    PolynomialType factor(poch, config_.components, f.component);
+    factor = factor * QBinomial(f.upper, f.lower);
     result *= factor;
     result = result.truncate(max_x_degrees);
   }
@@ -506,17 +471,17 @@ void FKResultWriter::writeToText(const PolynomialType &result,
 // FKComputation implementation
 void FKComputation::compute(const std::string &input_filename,
                             const std::string &output_filename,
-                            int num_threads) {
+                            int num_threads, bool export_states) {
 
   FKConfiguration config = parser_.parseFromFile(input_filename);
 
   // Call the config-based compute method
-  compute(config, output_filename, num_threads);
+  compute(config, output_filename, num_threads, export_states);
 }
 
 void FKComputation::compute(const FKConfiguration &config,
                             const std::string &output_filename,
-                            int num_threads) {
+                            int num_threads, bool export_states) {
 
   if (!config.isValid()) {
     throw std::runtime_error("Invalid configuration provided");
@@ -547,6 +512,18 @@ void FKComputation::compute(const FKConfiguration &config,
                       std::make_move_iterator(points.end()));
   }
   std::cout << "Total points: " << all_points.size() << std::endl;
+
+  if (export_states) {
+    std::ofstream out(output_filename);
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    out << config.degree << ' ' << config.components << ' ' << config.crossings << '\n';
+    for (const auto &point : all_points) engines_[0]->computeForAngles(point, &out);
+    out << "offsets " << engines_[0]->getQFractionalPower();
+    for (double offset : engines_[0]->getXFractionalPowers()) out << ' ' << offset;
+    out << '\n';
+    out.close();
+    return;
+  }
 
 #ifdef _OPENMP
   omp_set_num_threads(static_cast<int>(engines_.size()));
