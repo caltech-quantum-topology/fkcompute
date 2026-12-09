@@ -2,7 +2,7 @@
 Entry point for Phase 1 sign assignment (inversion) computation.
 
 Provides find_sign_assignment() as the single entry point for finding
-a valid sign assignment for a braid at a given degree.
+a valid sign assignment for a braid.
 """
 
 from __future__ import annotations
@@ -38,29 +38,31 @@ class InversionResult:
     braid_type
         "homogeneous" or "fibered".
     degree
-        The degree used for the search.
+        An explicit feasibility cutoff, if requested.
     """
     success: bool
     braid: List[int]
     sign_assignment: Optional[Dict[int, List[int]]]
     braid_type: str
-    degree: int
+    degree: Optional[int]
 
     def to_result_dict(self) -> dict:
         """Convert to the legacy result dictionary format."""
         if not self.success:
             return {"inversion_data": "failure"}
-        return {
+        datum = {
             "link_type": self.braid_type,
             "inversion_data": self.sign_assignment,
             "braid": self.braid,
-            "degree": self.degree,
         }
+        if self.degree is not None:
+            datum["degree"] = self.degree
+        return datum
 
 
 def find_sign_assignment(
     braid: List[int],
-    degree: int = 10,
+    degree: Optional[int] = None,
     partial_signs: Optional[PartialSignsType] = None,
     max_workers: int = 1,
     chunk_size: int = 1 << 14,
@@ -69,7 +71,7 @@ def find_sign_assignment(
     verbose: bool = False,
     weight: Optional[int] = None,
 ) -> InversionResult:
-    """Find a valid sign assignment for the given braid and degree.
+    """Find a valid sign assignment for the given braid.
 
     For homogeneous braids, the sign assignment is determined automatically.
     For fibered braids, searches through braid variants and sign combinations.
@@ -79,7 +81,7 @@ def find_sign_assignment(
     braid
         Braid word as a list of signed generator indices.
     degree
-        Degree bound for the computation.
+        Optional cutoff for degree-specific feasibility.
     partial_signs
         Optional partial sign constraints.
     max_workers
@@ -140,7 +142,7 @@ def find_sign_assignment(
 
 def find_sign_assignment_full(
     braid: List[int],
-    degree: int = 10,
+    degree: Optional[int] = None,
     partial_signs: Optional[PartialSignsType] = None,
     *,
     weight: Optional[int] = None,
@@ -157,14 +159,14 @@ def find_sign_assignment_full(
 
     Validity predicate:
     - the sign diagram must pass :meth:`fkcompute.domain.braid.signed.SignedBraid.validate`
-    - and :func:`fkcompute.inversion.validation.check_sign_assignment` for the given degree
+    - and :func:`fkcompute.inversion.validation.check_sign_assignment`
 
     Parameters
     ----------
     braid
         Braid word as a list of signed generator indices.
     degree
-        Degree bound for the feasibility check.
+        Optional cutoff for degree-specific feasibility.
     partial_signs
         Optional per-component sign constraints (None entries mean free).
     verbose

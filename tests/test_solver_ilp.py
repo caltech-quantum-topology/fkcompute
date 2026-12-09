@@ -120,3 +120,14 @@ def test_ilp_output_is_unchanged(
     relations = full_reduce(braid_states.get_state_relations())
 
     assert ilp(degree, relations, braid_states, weight=weight) == expected
+
+
+def test_boundedness_without_choosing_a_truncation_degree() -> None:
+    x, y = Symbol(1), Symbol(2)
+    signs = {x: -1, y: 1}
+    states = [-100 - x, y - 3]
+    # Every state starts above degree 10. Bounding both component degrees
+    # bounds both variables, while bounding only y leaves x free.
+    assert integral_bounded(states, signs, degree_criteria=[-1 * x, y])
+    assert not integral_bounded(states, signs, degree_criteria=[y])
+    assert not integral_bounded([x], signs, degree_criteria=[-1 * x, y])

@@ -81,7 +81,7 @@ For each candidate assignment:
 1. Load signs into `BraidStates` and compute crossing matrices
 2. Validate that matrices and R-matrix type classification are consistent
 3. Generate raw relations, reduce them, build a symbolic assignment
-4. Check degree-bounded feasibility via HiGHS
+4. Use HiGHS to check integer feasibility and boundedness at finite truncation. Standalone search can derive a cutoff from a feasible state. Passing an explicit degree also requires a state within that cutoff.
 
 HiGHS is provided by the required `highspy` dependency installed with the package.
 
@@ -121,7 +121,7 @@ Pass `verbose=True` to `find_sign_assignment(...)` (or via the main `fk(...)` ca
 from fkcompute.inversion.api import find_sign_assignment
 
 braid = [1, -2, 1, -2]
-res = find_sign_assignment(braid, degree=3, max_workers=4, verbose=True)
+res = find_sign_assignment(braid, max_workers=4, verbose=True)
 print(res.success)
 print(res.braid)
 print(res.sign_assignment)
@@ -132,7 +132,7 @@ Enumerate all unique valid multicycle sign assignments:
 ```python
 from fkcompute.inversion.api import find_sign_assignment_full
 
-all_results = find_sign_assignment_full([1, -1, -2], degree=7)
+all_results = find_sign_assignment_full([1, -1, -2])
 for res in all_results:
     print(res.sign_assignment)
 ```

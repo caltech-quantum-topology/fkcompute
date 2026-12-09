@@ -11,14 +11,14 @@ from ..domain.solver.assignment import symbolic_variable_assignment
 from ..domain.solver.symbolic_constraints import process_assignment
 
 
-def check_sign_assignment(degree: int, relations: List, braid_states, weight: Optional[int] = None) -> Optional[Dict]:
+def check_sign_assignment(degree: Optional[int], relations: List, braid_states, weight: Optional[int] = None) -> Optional[Dict]:
     """
-    Check if a sign assignment is valid for a given degree.
+    Check feasibility and boundedness of a sign assignment.
 
     Parameters
     ----------
     degree
-        Degree bound to check.
+        Optional truncation bound. Omit the bound to test all finite degree cutoffs.
     relations
         List of reduced constraint relations.
     braid_states
@@ -38,12 +38,13 @@ def check_sign_assignment(degree: int, relations: List, braid_states, weight: Op
 
     assignment = symbolic_variable_assignment(relations, braid_states)
     criteria, multi_var_inequalities, single_var_signs = process_assignment(assignment, braid_states, relations, weight=weight)
-    for (key, value) in criteria.items():
-        if key >= 0:
-            multi_var_inequalities.append(degree - value)
-        elif weight is not None:
-            multi_var_inequalities.append(weight - value)
-    if not integral_bounded(multi_var_inequalities, single_var_signs):
+    degree_criteria = [value for key, value in criteria.items() if key >= 0]
+    if weight is not None:
+        multi_var_inequalities.append(weight - criteria[-1])
+    if degree is not None:
+        multi_var_inequalities.extend(degree - value for value in degree_criteria)
+        degree_criteria = []
+    if not integral_bounded(multi_var_inequalities, single_var_signs, degree_criteria=degree_criteria):
         return None
     return {
         "criteria": criteria,

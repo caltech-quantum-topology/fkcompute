@@ -25,79 +25,61 @@ _HIGHS_ERROR_STATUSES = {
 }
 
 
-def integral_bounded(multiples: List, single_var_signs: Dict) -> bool:
+def integral_bounded(
+    multiples: List, single_var_signs: Dict, *, degree_criteria=()
+) -> bool:
+    """Check integer feasibility and boundedness of the signed state variables.
+
+    With degree_criteria, test whether every finite degree cutoff has a
+    bounded state region and at least one cutoff admits an integer state.
     """
-    Check if the constraint system has a bounded integer solution.
-
-    Uses HiGHS to check if there exists a bounded integer solution
-    satisfying all the inequality constraints.
-
-    Parameters
-    ----------
-    multiples
-        List of symbolic inequality expressions (0 <= expr).
-    single_var_signs
-        Dictionary mapping symbols to their signs (+1 or -1).
-
-    Returns
-    -------
-    bool
-        True if the system has a bounded integer solution.
-    """
-    n_multiples = len(multiples)
-    sizes = [multiple.var.size for multiple in multiples]
-    for_fill = max(sizes) if sizes else 1
-    tableau = []
-    for index in range(n_multiples):
-        if multiples[index].is_constant():
-            if multiples[index].constant() < 0:
-                return False
-            continue
-        tableau.append(np.concatenate((multiples[index].var, np.zeros(for_fill - sizes[index]))))
-    tableau = np.array(tableau) if tableau else np.array([]).reshape(0, for_fill)
-    for index in range(1, for_fill):
-        if Symbol(index) in single_var_signs.keys():
-            if single_var_signs[Symbol(index)] == -1:
-                tableau[:, index] *= -1
-                tableau[:, 0] += tableau[:, index]
-
     model = highspy.Highs()
     model.silent()
-    variables = {
-        key: model.addVariable(
-            lb=0,
-            ub=highspy.kHighsInf,
-            type=highspy.HighsVarType.kInteger,
-            name=str(key),
+    variables = {}
+    signed_variables = {}
+    for symbol in sorted(single_var_signs, key=lambda symbol: symbol.index()):
+        variable = model.addVariable(
+            lb=0, ub=highspy.kHighsInf, type=highspy.HighsVarType.kInteger,
+            name=str(symbol),
         )
-        for key in sorted(single_var_signs, key=lambda symbol: symbol.index())
-    }
+        variables[symbol] = variable
+        signed_variables[symbol] = -1 - variable if single_var_signs[symbol] == -1 else variable
 
-    for row in tableau:
-        value = float(row[0])
-        for index_ in range(1, for_fill):
-            coefficient = row[index_]
-            if coefficient != 0:
-                symbol = Symbol(index_)
-                if symbol not in variables:
-                    raise ValueError(
-                        f"Constraint references {symbol}, but it has no sign assignment."
-                    )
-                value += float(coefficient) * variables[symbol]
-        model.addConstr(value >= 0)
+    def linear_expression(expr):
+        value = float(expr.constant())
+        for symbol, coeff in expr.as_coefficients_dict().items():
+            if symbol == one:
+                continue
+            if symbol not in signed_variables:
+                raise ValueError(f"Constraint references {symbol}, but it has no sign assignment.")
+            value += float(coeff) * signed_variables[symbol]
+        return value
 
-    if not variables:
-        return True
+    def optimal(solve_status):
+        status = model.getModelStatus()
+        if solve_status == highspy.HighsStatus.kError or status in _HIGHS_ERROR_STATUSES:
+            raise RuntimeError(f"HiGHS failed while checking boundedness: {model.modelStatusToString(status)}")
+        return status == highspy.HighsModelStatus.kOptimal
 
-    for variable in variables.values():
-        solve_status = model.maximize(variable)
-        model_status = model.getModelStatus()
-        if solve_status == highspy.HighsStatus.kError or model_status in _HIGHS_ERROR_STATUSES:
-            status_text = model.modelStatusToString(model_status)
-            raise RuntimeError(f"HiGHS failed while checking boundedness: {status_text}")
-        if model_status != highspy.HighsModelStatus.kOptimal:
+    for expr in multiples:
+        if expr.is_constant():
+            if expr.constant() < 0:
+                return False
+        else:
+            model.addConstr(linear_expression(expr) >= 0)
+
+    # Changing the RHS of a nonempty degree slice preserves its recession
+    # cone. A feasible integer witness therefore supplies sufficient cutoffs
+    # to test boundedness, even if the first state has very high degree.
+    criteria = [linear_expression(expr) for expr in degree_criteria if not expr.is_constant()]
+    if criteria:
+        if not optimal(model.run()):
             return False
-    return True
+        bounds = [np.ceil(model.val(expr)) for expr in criteria]
+        for expr, bound in zip(criteria, bounds):
+            model.addConstr(expr <= float(bound))
+
+    return all(optimal(model.maximize(variable)) for variable in variables.values())
 
 
 def _check_sign_assignment(degree: int, relations: List, braid_states, weight: Optional[int] = None, verbose: bool = False) -> Optional[Dict]:

@@ -59,7 +59,7 @@ class _PermChecker:
     def __init__(
         self,
         braid: List[int],
-        degree: int,
+        degree: Optional[int],
         partial_signs: Optional[PartialSignsType],
         arc_labels: List[int],
         arc_comp: Dict[int, int],
@@ -67,7 +67,7 @@ class _PermChecker:
         weight: Optional[int] = None,
     ):
         self.state = BraidStates(braid)
-        self.degree = int(degree)
+        self.degree = degree
         self.weight = weight
         self.partial_signs = partial_signs
         self.arc_labels = arc_labels
@@ -255,7 +255,7 @@ def sign_assignment_from_index(
 
 def check_assignment_for_braid(
     index: int,
-    degree: int,
+    degree: Optional[int],
     braid_state: BraidStates,
     partial_signs: Optional[PartialSignsType] = None,
     weight: Optional[int] = None,
@@ -287,7 +287,7 @@ def check_assignment_for_braid(
 
 
 def parallel_try_sign_assignments(
-    degree: int,
+    degree: Optional[int],
     braid_state: BraidStates,
     partial_signs: Optional[PartialSignsType] = None,
     max_workers: Optional[int] = None,

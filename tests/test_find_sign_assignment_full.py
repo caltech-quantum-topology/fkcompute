@@ -37,3 +37,11 @@ def test_find_sign_assignment_full_dedupes_multicycle_candidates(monkeypatch) ->
     got_keys = {_canon(result.sign_assignment or {}, braid_states.n_components) for result in got}
     assert got_keys == expected
     assert len(calls) == len(expected)
+
+
+def test_degree_free_search_includes_assignments_above_low_cutoff() -> None:
+    braid = [1, 2, -1, 2, 1, -2, -2]
+    assert find_sign_assignment_full(braid, degree=0) == []
+    results = find_sign_assignment_full(braid)
+    assert len(results) == 3
+    assert all("degree" not in result.to_result_dict() for result in results)
