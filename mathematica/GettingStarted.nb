@@ -210,6 +210,19 @@ Cell[BoxData[
   "datum", "]", ",", "{", "datum", ",", "linkData", "[", "orientation", "]", "}",
    "]", ",", "{", "orientation", ",", "Keys", "[", "linkBraids", "]", "}",
   "]"}]], "Input",ExpressionUUID->"573aa51e-b681-4702-8448-2a0a163ead0b"]
+}, Open  ]],
+
+Cell[CellGroupData[{
+Cell["High-crossing knots and links with parallel FLINT", "Section"],
+
+Cell[TextData[{
+ "Open the ",
+ ButtonBox["parallel computation showcase",
+  BaseStyle->"Hyperlink",
+  ButtonFunction:>NotebookOpen[FileNameJoin[{NotebookDirectory[], "ParallelShowcase.nb"}]],
+  Evaluator->Automatic, Method->"Queued"],
+ " to compute five exact FK series from prepared lattice inputs. The notebook takes the 19-crossing torus knot and the 20-crossing torus link to degree 50, then compares the link's coefficients and wall time using one FLINT thread and all available threads."
+}], "Text"]
 }, Open  ]]
 }, Open  ]]
 },

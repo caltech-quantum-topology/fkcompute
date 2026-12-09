@@ -1,0 +1,187 @@
+Notebook[{Cell["High-crossing knots at degree 50", "Title"],
+  Cell["Exact FK series with parallel FLINT", "Subtitle"],
+  Cell["Compute the 19-crossing torus knot through degree 50, then compare it \
+with a two-component 20-crossing torus link at the same degree. Two table \
+knots and a weaving knot show how the cost varies with the braid and \
+truncation.", "Text"], Cell["Use the available CPU threads", "Section"],
+  Cell["Open this notebook in the repository's mathematica directory and \
+evaluate the cells in order. Use the FLINT build of fk_main and a Python \
+environment with fkcompute installed, as in GettingStarted.nb. If Mathematica \
+uses a different Python, call FkCompute`SetFkComputePythonExecutable with the \
+absolute path to that environment's Python.", "Text"],
+  Cell[BoxData[RowBox[{RowBox[{"base", "=", RowBox[{"NotebookDirectory", "[",
+          "]"}]}], ";", RowBox[{"Get", "[", RowBox[{"FileNameJoin", "[",
+          RowBox[{"{", RowBox[{"base", ",", "\"FkCompute\"", ",",
+              "\"Kernel\"", ",", "\"FkCompute.wl\""}], "}"}], "]"}], "]"}],
+      ";", RowBox[{"threads", "=", "$ProcessorCount"}], ";",
+      RowBox[{"Association", "[", RowBox[
+         {RowBox[{"\"Requested FLINT threads\"", "\[Rule]", "threads"}], ",",
+          RowBox[{"\"Runtime\"", "\[Rule]", RowBox[
+             {"FkCompute`FkComputeVersion", "[", "]"}]}]}], "]"}]}]],
+   "Input"], Cell["Five exact state sums", "Section"],
+  Cell["The repository supplies prepared integer lattice problems for these \
+braids. Reusing them skips inversion search and ILP generation. Each timed \
+call includes the Mathematica bridge, native computation and return of exact \
+coefficients. Cases run sequentially so each FLINT job can use the full \
+thread budget. Degree D uses the truncation x-exponent < D in each component \
+before the overall fractional shift.", "Text"],
+  Cell[BoxData[RowBox[{RowBox[{"cases", "=",
+        RowBox[{"{", RowBox[{RowBox[{"{", RowBox[{"\"14n_9277\"", ",", "14",
+                ",", "18", ",", RowBox[{"{", RowBox[{RowBox[{"-", "1"}], ",",
+                    RowBox[{"-", "1"}], ",", RowBox[{"-", "1"}], ",",
+                    RowBox[{"-", "1"}], ",", RowBox[{"-", "2"}], ",",
+                    RowBox[{"-", "1"}], ",", RowBox[{"-", "1"}], ",", "3",
+                    ",", RowBox[{"-", "2"}], ",", RowBox[{"-", "2"}], ",",
+                    "1", ",", RowBox[{"-", "2"}], ",", RowBox[{"-", "2"}],
+                    ",", "3", ",", "3"}], "}"}], ",", "\"14n_9277-18\""}],
+              "}"}], ",", RowBox[{"{", RowBox[{"\"15nh_117112\"", ",", "15",
+                ",", "18", ",", RowBox[{"{", RowBox[{RowBox[{"-", "3"}], ",",
+                    "2", ",", "3", ",", "1", ",", RowBox[{"-", "2"}], ",",
+                    "1", ",", "1", ",", RowBox[{"-", "2"}], ",", "3", ",",
+                    "3", ",", "3", ",", RowBox[{"-", "2"}], ",", "3", ",",
+                    "1", ",", "2"}], "}"}], ",", "\"15nh_117112-18\""}],
+              "}"}], ",", RowBox[{"{", RowBox[{"\"W(3,10)\"", ",", "20", ",",
+                "20", ",", RowBox[{"Flatten", "[", RowBox[{"ConstantArray",
+                    "[", RowBox[{RowBox[{"{", RowBox[{"1", ",", RowBox[
+                          {"-", "2"}]}], "}"}], ",", "10"}], "]"}], "]"}],
+                ",", "\"W310-20\""}], "}"}], ",",
+            RowBox[{"{", RowBox[{"\"T(19,2)\"", ",", "19", ",", "50", ",",
+                RowBox[{"Join", "[", RowBox[{RowBox[{"Range", "[", "18",
+                      "]"}], ",", RowBox[{"Range", "[", "18", "]"}]}], "]"}],
+                ",", "\"T192-50\""}], "}"}], ",",
+            RowBox[{"{", RowBox[{"\"T(20,2)\"", ",", "20", ",", "50", ",",
+                RowBox[{"Join", "[", RowBox[{RowBox[{"Range", "[", "19",
+                      "]"}], ",", RowBox[{"Range", "[", "19", "]"}]}], "]"}],
+                ",", "\"T202-50\""}], "}"}]}], "}"}]}], ";",
+      RowBox[{"Grid", "[", RowBox[{RowBox[{"Prepend", "[",
+            RowBox[{RowBox[{RowBox[{"(", RowBox[{RowBox[{"{", RowBox[
+                       {RowBox[{"#1", "\[LeftDoubleBracket]", "1",
+                          "\[RightDoubleBracket]"}], ",", RowBox[{"#1",
+                          "\[LeftDoubleBracket]", "2",
+                          "\[RightDoubleBracket]"}], ",", RowBox[{"Length",
+                          "[", RowBox[{"#1", "\[LeftDoubleBracket]", "4",
+                          "\[RightDoubleBracket]"}], "]"}], ",", RowBox[
+                         {"#1", "\[LeftDoubleBracket]", "3",
+                          "\[RightDoubleBracket]"}]}], "}"}], "&"}], ")"}],
+                "/@", "cases"}], ",", RowBox[{"{", RowBox[{"\"Closure\"",
+                  ",", "\"Crossings\"", ",", "\"Braid length\"", ",",
+                  "\"Degree\""}], "}"}]}], "]"}], ",",
+          RowBox[{"Frame", "\[Rule]", "All"}]}], "]"}]}]], "Input"],
+  Cell["The torus examples use longer braid presentations of the same \
+closures. T(19,2) is a knot and T(20,2) is a link. Their two-variable and \
+three-variable series respectively include the Laurent variable q.", "Text"],
+  Cell[BoxData[RowBox[{RowBox[{"work", "=", RowBox[{"CreateDirectory", "[",
+          "]"}]}], ";", RowBox[{"ExtractArchive", "[",
+        RowBox[{RowBox[{"FileNameJoin", "[", RowBox[
+             {"{", RowBox[{RowBox[{"ParentDirectory", "[", "base", "]"}],
+                ",", "\"cpp\"", ",", "\"benchmarks\"", ",",
+                "\"backend_inputs.zip\""}], "}"}], "]"}], ",", "work"}],
+        "]"}], ";", RowBox[{RowBox[{"compute", "[",
+          RowBox[{"c_", ",", "n_"}], "]"}], ":=",
+        RowBox[{"Module", "[", RowBox[{RowBox[{"{", RowBox[{"answer", ",",
+                "seconds"}], "}"}], ",", RowBox[
+             {RowBox[{RowBox[{"{", RowBox[{"seconds", ",", "answer"}], "}"}],
+                "=", RowBox[{"AbsoluteTiming", "[", RowBox[{"FkCompute`FK",
+                    "[", RowBox[{RowBox[{"c", "\[LeftDoubleBracket]", "4",
+                        "\[RightDoubleBracket]"}], ",", RowBox[{"c",
+                        "\[LeftDoubleBracket]", "3",
+                        "\[RightDoubleBracket]"}], ",", RowBox[
+                       {"\"ILPFile\"", "\[Rule]", RowBox[{"FileNameJoin",
+                          "[", RowBox[{"{", RowBox[{"work", ",", RowBox[
+                          {RowBox[{"c", "\[LeftDoubleBracket]", "5",
+                          "\[RightDoubleBracket]"}], "<>", "\".csv\""}]}],
+                          "}"}], "]"}]}], ",", RowBox[{"\"Threads\"",
+                        "\[Rule]", "n"}], ",", RowBox[{"\"Backend\"",
+                        "\[Rule]", "\"CPU\""}], ",", RowBox[
+                       {"\"ReturnType\"", "\[Rule]", "\"Association\""}]}],
+                    "]"}], "]"}]}], ";", RowBox[{"If", "[", RowBox[
+                 {RowBox[{"!", RowBox[{"AssociationQ", "[", "answer",
+                      "]"}]}], ",", RowBox[{"Abort", "[", "]"}]}], "]"}],
+              ";", RowBox[{"{", RowBox[{"seconds", ",", "answer"}],
+                "}"}]}]}], "]"}]}], ";",
+      RowBox[{"runs", "=", RowBox[
+         {RowBox[{"(", RowBox[{RowBox[{"compute", "[", RowBox[{"#1", ",",
+                  "threads"}], "]"}], "&"}], ")"}], "/@", "cases"}]}], ";",
+      RowBox[{"Grid", "[", RowBox[{RowBox[{"Prepend", "[",
+            RowBox[{RowBox[{"MapThread", "[", RowBox[{RowBox[
+                   {RowBox[{"{", RowBox[{RowBox[{"#1",
+                          "\[LeftDoubleBracket]", "1",
+                          "\[RightDoubleBracket]"}], ",", RowBox[{"#1",
+                          "\[LeftDoubleBracket]", "3",
+                          "\[RightDoubleBracket]"}], ",", TagBox[RowBox[
+                          {RowBox[{"Slot", "[", InterpretationBox[StyleBox[
+                          "\"2\"", ShowStringCharacters -> False], 2,
+                          Editable -> False], "]"}], "\[LeftDoubleBracket]",
+                          InterpretationBox[StyleBox["\"1\"",
+                          ShowStringCharacters -> False], 1, Editable ->
+                          False], "\[RightDoubleBracket]"}], NumberForm[#1,
+                          {8, 3}] & ], ",", RowBox[{"Total", "[", RowBox[
+                          {"Length", "/@", RowBox[{"Lookup", "[", RowBox[
+                          {RowBox[{RowBox[{"#2", "\[LeftDoubleBracket]", "2",
+                          "\[RightDoubleBracket]"}], "[", "\"terms\"", "]"}],
+                          ",", "\"q_terms\""}], "]"}]}], "]"}]}], "}"}],
+                    "&"}], ",", RowBox[{"{", RowBox[{"cases", ",", "runs"}],
+                    "}"}]}], "]"}], ",", RowBox[{"{", RowBox[{"\"Closure\"",
+                  ",", "\"Degree\"", ",", "\"Seconds\"", ",",
+                  "\"Nonzero coefficients\""}], "}"}]}], "]"}], ",",
+          RowBox[{"Frame", "\[Rule]", "All"}]}], "]"}]}]], "Input"],
+  Cell["Inspect the degree-50 knot", "Section"],
+  Cell["Each point counts the nonzero q coefficients at one stored x \
+exponent. The metadata gives the overall fractional powers needed to recover \
+the series.", "Text"],
+  Cell[BoxData[RowBox[{RowBox[{"knot", "=",
+        RowBox[{"runs", "\[LeftDoubleBracket]", RowBox[{"4", ",", "2"}],
+          "\[RightDoubleBracket]"}]}], ";",
+      RowBox[{"ListPlot", "[", RowBox[
+         {RowBox[{RowBox[{"(", RowBox[{RowBox[{"{", RowBox[{RowBox[{"First",
+                      "[", RowBox[{"#1", "[", "\"x\"", "]"}], "]"}], ",",
+                    RowBox[{"Length", "[", RowBox[{"#1", "[", "\"q_terms\"",
+                        "]"}], "]"}]}], "}"}], "&"}], ")"}], "/@",
+            RowBox[{"knot", "[", "\"terms\"", "]"}]}], ",",
+          RowBox[{"Filling", "\[Rule]", "Axis"}], ",",
+          RowBox[{"Frame", "\[Rule]", "True"}], ",",
+          RowBox[{"FrameLabel", "\[Rule]", RowBox[{"{", RowBox[{
+                "\"Stored x exponent\"", ",", "\"Nonzero q coefficients\""}],
+              "}"}]}], ",", RowBox[{"PlotRange", "\[Rule]", "All"}], ",",
+          RowBox[{"ImageSize", "\[Rule]", "Large"}]}], "]"}]}]], "Input"],
+  Cell[BoxData[RowBox[{"With", "[",
+      RowBox[{RowBox[{"{", RowBox[{"last", "=", RowBox[{"Last", "[",
+              RowBox[{"knot", "[", "\"terms\"", "]"}], "]"}]}], "}"}], ",",
+        RowBox[{"Association", "[", RowBox[{RowBox[{"\"Overall x powers\"",
+              "\[Rule]", RowBox[{RowBox[{"knot", "[", "\"metadata\"", "]"}],
+                "[", "\"overall_x_powers\"", "]"}]}], ",",
+            RowBox[{"\"Overall q power\"", "\[Rule]", RowBox[{RowBox[
+                 {"knot", "[", "\"metadata\"", "]"}], "[",
+                "\"overall_q_power\"", "]"}]}], ",",
+            RowBox[{"\"Stored x exponent\"", "\[Rule]", RowBox[{"last", "[",
+                "\"x\"", "]"}]}], ",", RowBox[
+             {"\"Sample exact coefficients\"", "\[Rule]", RowBox[{"Take",
+                "[", RowBox[{RowBox[{"last", "[", "\"q_terms\"", "]"}], ",",
+                  RowBox[{"UpTo", "[", "5", "]"}]}], "]"}]}]}], "]"}]}],
+      "]"}]], "Input"], Cell["Measure the parallel speedup", "Section"], Cell["Reference run on a Ryzen 9 7900X: T(20,2) at degree 50 took 8.89 seconds with one FLINT thread and 1.32 seconds with 12 threads (6.75 times faster). Both runs returned identical coefficients.", "Text"],
+  Cell["Repeat the degree-50 link on one thread and compare the full \
+coefficient lists with the parallel result. This single-run wall-time ratio \
+includes bridge overhead and will vary with machine load.", "Text"],
+  Cell[BoxData[RowBox[{RowBox[{"serial", "=",
+        RowBox[{"compute", "[", RowBox[{RowBox[{"Last", "[", "cases", "]"}],
+            ",", "1"}], "]"}]}], ";", RowBox[{"parallel", "=",
+        RowBox[{"Last", "[", "runs", "]"}]}], ";",
+      RowBox[{"Association", "[", RowBox[{RowBox[{"\"Threads\"", "\[Rule]",
+            "threads"}], ",", RowBox[{"\"One thread (s)\"", "\[Rule]",
+            RowBox[{"serial", "\[LeftDoubleBracket]", "1",
+              "\[RightDoubleBracket]"}]}], ",", RowBox[{"\"Parallel (s)\"",
+            "\[Rule]", RowBox[{"parallel", "\[LeftDoubleBracket]", "1",
+              "\[RightDoubleBracket]"}]}], ",", RowBox[{"\"Speedup\"",
+            "\[Rule]", FractionBox[RowBox[{"serial", "\[LeftDoubleBracket]",
+               "1", "\[RightDoubleBracket]"}], RowBox[{"parallel",
+               "\[LeftDoubleBracket]", "1", "\[RightDoubleBracket]"}]]}],
+          ",", RowBox[{"\"Identical coefficient lists\"", "\[Rule]",
+            RowBox[{RowBox[{RowBox[{"serial", "\[LeftDoubleBracket]", "2",
+                  "\[RightDoubleBracket]"}], "[", "\"terms\"", "]"}], "===",
+              RowBox[{RowBox[{"parallel", "\[LeftDoubleBracket]", "2",
+                  "\[RightDoubleBracket]"}], "[", "\"terms\"", "]"}]}]}]}],
+        "]"}]}]], "Input"], Cell["Remove the extracted copies when finished. \
+The calculated series remain available in runs.", "Text"],
+  Cell[BoxData[RowBox[{RowBox[{"DeleteDirectory", "[",
+        RowBox[{"work", ",", RowBox[{"DeleteContents", "\[Rule]", "True"}]}],
+        "]"}], ";"}]], "Input"]}, StyleDefinitions -> "Default.nb"]
