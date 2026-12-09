@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.24)
+project(fkcompute_cuda LANGUAGES CUDA)
+add_library(fk41 SHARED evaluate.cu)
+set_target_properties(fk41 PROPERTIES CUDA_RUNTIME_LIBRARY Static)
+install(TARGETS fk41 LIBRARY DESTINATION fkcompute_cuda)

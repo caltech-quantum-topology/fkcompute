@@ -10,6 +10,7 @@ Example (shell):
 from __future__ import annotations
 
 import json
+import os
 import sys
 import traceback
 from dataclasses import asdict, dataclass
@@ -40,9 +41,9 @@ def _read_request() -> Dict[str, Any]:
     return json.loads(raw)
 
 
-def _write_response(payload: Dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(payload, default=_json_default))
-    sys.stdout.flush()
+def _write_response(stream, payload: Dict[str, Any]) -> None:
+    json.dump(payload, stream, default=_json_default)
+    stream.flush()
 
 
 def _apply_preset(kwargs: Dict[str, Any]) -> Dict[str, Any]:
@@ -75,11 +76,21 @@ def _handle_compute(req: Dict[str, Any]) -> Any:
 
     kwargs = _apply_preset(dict(kwargs))
 
+    if kwargs.get("inversion") is not None:
+        datum = dict(kwargs["inversion"])
+        if braid not in (datum.get("input_braid"), datum.get("braid")):
+            raise ValueError("Inversion datum belongs to a different braid")
+        datum["inversion_data"] = {int(k): v for k, v in datum["inversion_data"].items()}
+        kwargs["inversion"] = datum
+
     # Extract bridge-specific options before calling fk
     format_type = kwargs.pop("format_type", "mathematica")
     full = kwargs.pop("full", False)
 
     result = fk(braid, int(degree), **kwargs)
+
+    if req.get("structured"):
+        return result
 
     # By default return only the Mathematica expression string.
     # Pass "full": true in the request to get the complete result dict instead.
@@ -93,13 +104,33 @@ def _handle_compute(req: Dict[str, Any]) -> Any:
     return result
 
 
+def _handle_inversion(req: Dict[str, Any]) -> Any:
+    from fkcompute.inversion.api import find_sign_assignment, find_sign_assignment_full
+
+    braid = req["braid"]
+    kwargs = dict(req.get("kwargs") or {})
+    if kwargs.get("partial_signs") is not None:
+        kwargs["partial_signs"] = {int(k): v for k, v in kwargs["partial_signs"].items()}
+
+    if req["mode"] == "inversions":
+        return [
+            {**result.to_result_dict(), "input_braid": braid}
+            for result in find_sign_assignment_full(braid, **kwargs)
+        ]
+
+    result = find_sign_assignment(braid, **kwargs)
+    if not result.success:
+        raise ValueError("No valid inversion datum found")
+    return {**result.to_result_dict(), "input_braid": req["braid"]}
+
+
 def _handle_config(req: Dict[str, Any]) -> Any:
     from fkcompute.api.batch import fk_from_config
 
     config_path = req.get("config")
     if not config_path or not isinstance(config_path, str):
         raise ValueError("'config' (string path) is required")
-    return fk_from_config(config_path)
+    return fk_from_config(config_path, backend=req.get("backend"))
 
 
 def _handle_version() -> Dict[str, Any]:
@@ -117,21 +148,23 @@ def _handle_version() -> Dict[str, Any]:
     }
 
 
-def main() -> None:
+def _serve(response) -> None:
     try:
         req = _read_request()
         mode = req.get("mode", "compute")
 
         if mode == "compute":
             result = _handle_compute(req)
+        elif mode in ("inversion", "inversions"):
+            result = _handle_inversion(req)
         elif mode == "config":
             result = _handle_config(req)
         elif mode == "version":
             result = _handle_version()
         else:
-            raise ValueError("Unknown mode. Expected one of: compute, config, version")
+            raise ValueError("Unknown mode. Expected one of: compute, inversion, inversions, config, version")
 
-        _write_response({"ok": True, "result": result})
+        _write_response(response, {"ok": True, "result": result})
 
     except Exception as e:
         err = _Error(
@@ -139,9 +172,18 @@ def main() -> None:
             message=str(e),
             traceback=traceback.format_exc(),
         )
-        _write_response({"ok": False, "error": asdict(err)})
+        _write_response(response, {"ok": False, "error": asdict(err)})
         # Still exit non-zero so callers can detect bridge failures.
         raise
+
+
+def main() -> None:
+    # Keep the protocol pipe private. Native libraries and child processes
+    # inherit stderr as stdout for the lifetime of this one-request CLI.
+    sys.stdout.flush()
+    with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8") as response:
+        os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+        _serve(response)
 
 
 if __name__ == "__main__":

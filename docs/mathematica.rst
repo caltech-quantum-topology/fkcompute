@@ -20,30 +20,48 @@ Install the paclet from the repository:
 .. code-block:: mathematica
 
    (* From within Mathematica *)
-   PacletInstall["path/to/mathematica/FkCompute"]
+   PacletInstall["path/to/mathematica/FkCompute.paclet"]
 
 Or load it directly without installing:
 
 .. code-block:: mathematica
 
-   Get["path/to/mathematica/FkCompute/FkCompute.wl"]
+   Get["path/to/mathematica/FkCompute/Kernel/FkCompute.wl"]
 
 Basic Usage
 -----------
 
+Use the Python bridge from the same checkout as the paclet.
+
 .. code-block:: mathematica
 
-   (* Load the package *)
    Needs["FkCompute`"]
+   FK[{1, 1, 1}, 2]
+   result = FK[{1, 1, 1}, 2, "ReturnType" -> "Association"]
+   result["terms"]
 
-   (* Compute FK for the trefoil knot *)
-   result = FKCompute[{1, 1, 1}, 2]
+For knot 8_20, set braid to {1, 1, 1, -2, -1, -1, -1, -2}. Compute the inversion once with ``datum = InversionDatum[braid]`` and reuse it with
+``FK[braid, degree, datum]``. The signs are in ``datum["inversion_data"]``.
 
-   (* result is an Association with "terms" and "metadata" keys *)
-   result["metadata"]["components"]    (* 1 *)
+Enumerate the distinct valid assignments from the permutation search on the exact braid word. The result is an empty list when no candidate passes.
 
-   (* Pretty polynomial display *)
-   FKPolynomial[{1, 1, 1}, 2]
+.. code-block:: mathematica
+
+   braids = <|"L9n18{0}" -> {-1, -2, -2, -2, -1, -2, -2, -2, -1},
+              "L9n18{1}" -> {2, -3, 2, 3, 1, 2, -3, 2, 3, 1}|>;
+   data = Map[FkCompute`InversionData, braids];
+   Map[Function[datums, Lookup[datums, "inversion_data"]], data]
+
+GPU selection
+-------------
+
+With the matching Linux CUDA helper installed in the selected Python environment
+(build both packages with ``python -m pip install . ./cuda``), use
+``FK[{1,-2,1,-2}, 31, "Backend" -> "CUDA"]``. The prepared figure-eight state
+sum is supported through degree 64. Use ``"Auto"`` for CPU fallback, or
+``"CPU"`` to force OpenMP. The default ``Automatic`` inherits the Python or file
+setting. An explicit backend overrides all jobs in a config call. Inspect
+``result["metadata"]["backend"]`` with ``"ReturnType" -> "Association"``.
 
 Symbolic Output from the Python Layer
 ---------------------------------------

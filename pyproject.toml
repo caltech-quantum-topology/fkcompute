@@ -41,6 +41,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+cuda = ["fkcompute-cuda==0.2.20"]
 symbolic = ["sympy>=1.10"]
 interactive = ["rich>=13"]
 yaml = ["PyYAML>=6"]

@@ -1,8 +1,14 @@
 BeginPackage["FkCompute`"]
 
-FkCompute::usage =
-  "FkCompute[braid, degree, opts] computes the FK invariant using the installed fkcompute Python package.\n" <>
-  "FkCompute[configPath] runs from a YAML/JSON config file (same format as the fk CLI).";
+FK::usage =
+  "FK[braid, degree, opts] computes the FK invariant using the installed fkcompute Python package.\n" <>
+  "FK[configPath] runs from a YAML/JSON config file (same format as the fk CLI).";
+
+InversionDatum::usage =
+  "InversionDatum[braid] returns an association containing the sign assignment and braid representative for reuse with FK[braid, degree, datum].";
+
+InversionData::usage =
+  "InversionData[braid] lists the distinct valid inversion data found by the permutation search on the given braid word. Each datum can be passed to FK[braid, degree, datum].";
 
 FkComputeVersion::usage =
   "FkComputeVersion[] returns version info for Python and fkcompute as seen by the wrapper.";
@@ -16,9 +22,11 @@ SetFkComputePythonExecutable::usage =
 GetFkComputePythonExecutable::usage =
   "GetFkComputePythonExecutable[] returns the current Python executable used by FkCompute.";
 
-FkCompute::pyfail = "Python bridge failed (exit code `1`). stderr: `2`";
-FkCompute::pybadjson = "Python bridge returned non-JSON output: `1`";
-FkCompute::pyerror = "fkcompute raised `1`: `2`";
+FK::rettype = "ReturnType must be Expression or Association.";
+FK::backend = "Unknown backend `1`. Use Automatic, \"Auto\", \"CPU\", or \"CUDA\".";
+FK::pyfail = "Python bridge failed (exit code `1`). stderr: `2`";
+FK::pybadjson = "Python bridge returned non-JSON output: `1`";
+FK::pyerror = "fkcompute raised `1`: `2`";
 
 Begin["`Private`"]
 
@@ -28,8 +36,10 @@ SetFkComputePythonExecutable[exe_String] := ($FkComputePythonExecutable = exe)
 
 GetFkComputePythonExecutable[] := $FkComputePythonExecutable
 
-Options[FkCompute] = {
+Options[FK] = {
   "PythonExecutable" -> Automatic,
+  "ReturnType" -> "Expression",
+  "Backend" -> Automatic,
   "Symbolic" -> False,
   "Threads" -> Automatic,
   "Verbose" -> False,
@@ -42,9 +52,16 @@ Options[FkCompute] = {
   "SaveDir" -> Automatic,
   "ILPFile" -> Automatic,
   "InversionFile" -> Automatic,
+  "InversionDatum" -> Automatic,
   "PartialSigns" -> Automatic,
   "Preset" -> Automatic
 };
+
+Options[InversionDatum] = FilterRules[Options[FK], {
+  "PythonExecutable", "PartialSigns", "MaxWorkers", "ChunkSize", "IncludeFlip", "MaxShifts", "Verbose"
+}];
+
+Options[InversionData] = FilterRules[Options[FK], {"PythonExecutable", "PartialSigns", "Verbose"}];
 
 Options[FkComputeVersion] = {"PythonExecutable" -> Automatic};
 
@@ -55,8 +72,14 @@ FkComputePythonExe[opt_] := Replace[
 
 FkComputeDropAutomatic[assoc_Association] := KeySelect[assoc, assoc[#] =!= Automatic &];
 
+FkComputeBackend[value_] := Switch[value,
+  Automatic, Automatic, "Auto", "auto", "CPU", "cpu", "CUDA", "cuda",
+  _, Message[FK::backend, value]; $Failed
+];
+
 FkComputeToKwargs[opts_Association] := Module[{m},
   m = <|
+    "backend" -> FkComputeBackend[opts["Backend"]],
     "symbolic" -> opts["Symbolic"],
     "threads" -> opts["Threads"],
     "verbose" -> opts["Verbose"],
@@ -68,6 +91,7 @@ FkComputeToKwargs[opts_Association] := Module[{m},
     "save_data" -> opts["SaveData"],
     "save_dir" -> opts["SaveDir"],
     "ilp_file" -> opts["ILPFile"],
+    "inversion" -> opts["InversionDatum"],
     "inversion_file" -> opts["InversionFile"],
     "partial_signs" -> opts["PartialSigns"],
     "preset" -> opts["Preset"]
@@ -76,16 +100,15 @@ FkComputeToKwargs[opts_Association] := Module[{m},
 ];
 
 FkComputeCallBridge[pyExe_, req_Association] := Module[
-  {reqJson, proc, code, out, errout, parsed, err, mode},
+  {reqJson, proc, code, out, errout, parsed, err},
 
-  mode = Lookup[req, "mode", Automatic];
   reqJson = ExportString[req, "RawJSON"];
 
   (* Run bridge directly (no shell). Use the real python binary path, e.g. .../bin/python3.13 *)
   proc = RunProcess[{pyExe, "-m", "fkcompute.mathematica_bridge"}, All, reqJson];
 
   If[proc === $Failed,
-    Message[FkCompute::pyfail, $Failed, "RunProcess returned $Failed (python executable not runnable)."];
+    Message[FK::pyfail, $Failed, "RunProcess returned $Failed (python executable not runnable)."];
     Return[$Failed];
   ];
 
@@ -95,53 +118,93 @@ FkComputeCallBridge[pyExe_, req_Association] := Module[
 
   parsed = Quiet@Check[ImportString[out, "RawJSON"], $Failed];
   If[parsed === $Failed,
-    Message[FkCompute::pybadjson, StringTake[ToString[out, InputForm], UpTo[800]]];
-    Message[FkCompute::pyfail, code, StringTake[ToString[errout, InputForm], UpTo[800]]];
+    Message[FK::pybadjson, StringTake[ToString[out, InputForm], UpTo[800]]];
+    Message[FK::pyfail, code, StringTake[ToString[errout, InputForm], UpTo[800]]];
     Return[$Failed];
   ];
 
   If[TrueQ[parsed["ok"]],
-    (* Convert compute results from string -> WL expression; leave other modes unchanged *)
-    If[mode === "compute",
-      Replace[parsed["result"],
-        s_String :> Module[{t},
-          t = StringReplace[s, {"\\\r\n" -> "", "\\\n" -> "", "\r" -> " ", "\n" -> " "}];
-          ToExpression[t, InputForm]
-        ]
-      ],
-      parsed["result"]
-    ],
+    parsed["result"],
     err = parsed["error"];
-    Message[FkCompute::pyerror, Lookup[err, "type", "Error"], Lookup[err, "message", ""]];
+    Message[FK::pyerror, Lookup[err, "type", "Error"], Lookup[err, "message", ""]];
     If[code =!= 0 && StringLength[ToString[errout]] > 0,
-      Message[FkCompute::pyfail, code, StringTake[ToString[errout, InputForm], UpTo[800]]]
+      Message[FK::pyfail, code, StringTake[ToString[errout, InputForm], UpTo[800]]]
     ];
     $Failed
   ]
 ];
 
-FkCompute[braid_List, degree_Integer, opts : OptionsPattern[]] := Module[
-  {pyExe, optsAssoc, req},
-  pyExe = FkComputePythonExe[OptionValue["PythonExecutable"]];
-  optsAssoc = Join[
-    Association[Options[FkCompute]],
-    Association@FilterRules[{opts}, Options[FkCompute]]
+coefficient[n_Integer] := n
+coefficient[s_String] /; StringMatchQ[s, RegularExpression["-?[0-9]+"]] :=
+  If[StringStartsQ[s, "-"], -FromDigits[StringDrop[s, 1]], FromDigits[s]]
+
+polynomial[data_Association] := Module[
+  {meta = data["metadata"], names, vars, offsets, monomial, term, q = Global`q},
+  names = Switch[meta["num_x_variables"],
+    1, {"x"}, 2, {"x", "y"},
+    n_, Table[If[i <= 25, FromCharacterCode[96 + i + Boole[i >= 17]], "x" <> ToString[i]], {i, n}]
   ];
+  vars = Symbol["Global`" <> #] & /@ names;
+  offsets = Lookup[meta, "overall_x_powers", {}];
+  monomial[powers_] := Times @@ MapThread[Power, {Take[vars, Length[powers]], powers}];
+  term[t_] := monomial[t["x"]] Total[(coefficient[#["c"]] q^#["q"]) & /@ t["q_terms"]];
+  monomial[Rationalize[offsets, 0]] q^Rationalize[Lookup[meta, "overall_q_power", 0], 0]
+    * Total[term /@ data["terms"]]
+];
+
+FK[braid_List, degree_Integer, opts : OptionsPattern[]] := Module[
+  {pyExe, optsAssoc, req, result, returnType = OptionValue["ReturnType"]},
+  pyExe = FkComputePythonExe[OptionValue["PythonExecutable"]];
+  If[!MemberQ[{"Expression", "Association"}, returnType], Message[FK::rettype]; Return[$Failed]];
+  optsAssoc = Join[
+    Association[Options[FK]],
+    Association@FilterRules[{opts}, Options[FK]]
+  ];
+  optsAssoc = FkComputeToKwargs[optsAssoc];
+  If[Lookup[optsAssoc, "backend", Automatic] === $Failed, Return[$Failed]];
   req = <|
     "mode" -> "compute",
+    "structured" -> True,
     "braid" -> braid,
     "degree" -> degree,
-    "kwargs" -> FkComputeToKwargs[optsAssoc]
+    "kwargs" -> optsAssoc
   |>;
+  result = FkComputeCallBridge[pyExe, req];
+  If[AssociationQ[result] && returnType === "Expression", polynomial[result], result]
+];
+
+FK[braid_List, degree_Integer, datum_Association, opts : OptionsPattern[]] :=
+  FK[braid, degree, "InversionDatum" -> datum, opts];
+
+FK[configPath_String, opts : OptionsPattern[]] := Module[
+  {pyExe, req, backend = FkComputeBackend[OptionValue["Backend"]]},
+  If[backend === $Failed, Return[$Failed]];
+  pyExe = FkComputePythonExe[OptionValue["PythonExecutable"]];
+  req = <|"mode" -> "config", "config" -> configPath|>;
+  If[backend =!= Automatic, AssociateTo[req, "backend" -> backend]];
   FkComputeCallBridge[pyExe, req]
 ];
 
-FkCompute[configPath_String, opts : OptionsPattern[]] := Module[
-  {pyExe, req},
-  pyExe = FkComputePythonExe[OptionValue["PythonExecutable"]];
-  req = <|"mode" -> "config", "config" -> configPath|>;
-  FkComputeCallBridge[pyExe, req]
+InversionDatum[braid_List, opts : OptionsPattern[]] := Module[
+  {settings = Join[Association[Options[InversionDatum]], Association[{opts}]], kwargs},
+  kwargs = KeyTake[FkComputeToKwargs[Join[Association[Options[FK]], settings]], {
+    "partial_signs", "max_workers", "chunk_size", "include_flip", "max_shifts", "verbose"
+  }];
+  FkComputeCallBridge[FkComputePythonExe[OptionValue["PythonExecutable"]],
+    <|"mode" -> "inversion", "braid" -> braid, "kwargs" -> kwargs|>]
 ];
+
+InversionData[braid_List, OptionsPattern[]] :=
+  FkComputeCallBridge[FkComputePythonExe[OptionValue["PythonExecutable"]], <|
+    "mode" -> "inversions", "braid" -> braid,
+    "kwargs" -> FkComputeDropAutomatic[<|
+      "partial_signs" -> OptionValue["PartialSigns"], "verbose" -> OptionValue["Verbose"]
+    |>]
+  |>];
+
+(* Compatibility with notebooks that supplied the FK truncation degree. *)
+InversionDatum[braid_List, _Integer, opts : OptionsPattern[]] := InversionDatum[braid, opts];
+InversionData[braid_List, _Integer, opts : OptionsPattern[]] := InversionData[braid, opts];
 
 FkComputeVersion[opts : OptionsPattern[]] := Module[
   {pyExe, req},

@@ -53,6 +53,7 @@ def simple_command(
         help=f"Symbolic output format: {', '.join(VALID_FORMATS)}"
     ),
     weight: Optional[int] = typer.Option(None, "--weight", "-w", help="Weight parameter for stratified calculation"),
+    backend: Optional[str] = typer.Option(None, "--backend", help="FK backend: cpu, auto, or cuda"),
     threads: Optional[int] = typer.Option(None, "--threads", "-t", help="Threads for the C++ FK computation"),
     max_workers: Optional[int] = typer.Option(None, "--workers", help="Parallel workers for the sign-assignment search"),
     name: Optional[str] = typer.Option(None, "--name", "-n", help="Name for the computation (used for saved files)"),
@@ -80,6 +81,8 @@ def simple_command(
     }
     if threads is not None:
         kwargs["threads"] = threads
+    if backend is not None:
+        kwargs["backend"] = backend
     if max_workers is not None:
         kwargs["max_workers"] = max_workers
     if name is not None:

@@ -1,6 +1,6 @@
 Paclet[
   Name -> "FkCompute",
-  Version -> "0.1.0",
+  Version -> "0.2.2",
   WolframVersion -> "12.0+",
   Description -> "Wolfram Language wrapper for the fkcompute Python package.",
   Creator -> "fkcompute",

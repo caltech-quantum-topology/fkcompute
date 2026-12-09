@@ -1,0 +1,14 @@
+[build-system]
+requires = ["scikit-build-core>=0.9"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "fkcompute-cuda"
+version = "0.2.20"
+description = "Optional native CUDA backend for fkcompute"
+requires-python = ">=3.9"
+dependencies = ["fkcompute==0.2.20"]
+
+[tool.scikit-build]
+wheel.packages = ["fkcompute_cuda"]
+wheel.py-api = "py3"

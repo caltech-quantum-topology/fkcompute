@@ -81,6 +81,7 @@ def fk(
     threads: Optional[int] = None,
     name: Optional[str] = None,
     weight: Optional[int] = None,
+    backend: Optional[str] = None,
     **kwargs,
 ) -> Union[Dict[str, Any], Dict[str, Dict[str, Any]]]:
     """
@@ -130,7 +131,7 @@ def fk(
         config_path = config or braid_or_config
         if not isinstance(config_path, str):
             raise TypeError("Config path must be a string")
-        return fk_from_config(config_path)
+        return fk_from_config(config_path, backend=backend)
 
     # Simple mode - just braid and degree with defaults
     braid = braid_or_config
@@ -154,7 +155,7 @@ def fk(
     params['weight'] = weight
     params.update(kwargs)
 
-    return _fk_compute(braid, degree, **params)
+    return _fk_compute(braid, degree, backend="cpu" if backend is None else backend, **params)
 
 
 def _fk_compute(
@@ -177,6 +178,7 @@ def _fk_compute(
     partial_signs: Optional[List[int]] = None,
     weight: Optional[int] = None,
     _progress_callback: Optional[Any] = None,
+    backend: str = "cpu",
 ) -> Dict[str, Any]:
     """
     Internal FK computation function.
@@ -191,6 +193,8 @@ def _fk_compute(
     enabled; otherwise they are written to a private temporary directory
     that is removed afterwards (safe for concurrent runs).
     """
+    if backend not in ("auto", "cpu", "cuda"):
+        raise ValueError("backend must be auto, cpu, or cuda")
     with tempfile.TemporaryDirectory(prefix="fkcompute_") as tmpdir:
         if save_data:
             os.makedirs(save_dir, exist_ok=True)
@@ -307,10 +311,22 @@ def _fk_compute(
         if _progress_callback:
             fk_task = _progress_callback.start_fk_computation(threads, estimated_points)
 
-        run_fk_binary(ilp_file_base, out_base, threads=threads, verbose=verbose)
-
-        with open(out_base + ".json", "r") as f:
-            fk_result = json.load(f)
+        fk_result = None
+        if backend in ("auto", "cuda"):
+            from ..infra.cuda import compute_cuda, CudaUnavailable
+            try:
+                fk_result = compute_cuda(ilp_file_base + ".csv", degree)
+            except CudaUnavailable as exc:
+                if backend == "cuda":
+                    raise
+                logger.debug("Using CPU: %s", exc)
+        if fk_result is None:
+            run_fk_binary(ilp_file_base, out_base, threads=threads, verbose=verbose)
+            with open(out_base + ".json") as f:
+                fk_result = json.load(f)
+            selected_backend = "cpu"
+        else:
+            selected_backend = "cuda"
 
         if _progress_callback and fk_task is not None:
             _progress_callback.update_fk_progress(estimated_points, estimated_points)
@@ -323,6 +339,7 @@ def _fk_compute(
         # Prepare result dictionary
         if "metadata" not in fk_result:
             fk_result["metadata"] = {}
+        fk_result["metadata"]["backend"] = selected_backend
         fk_result["metadata"]["braid"] = computed_braid
         fk_result["metadata"]["inversion"] = inversion["inversion_data"] if inversion else None
         fk_result["metadata"]["components"] = components

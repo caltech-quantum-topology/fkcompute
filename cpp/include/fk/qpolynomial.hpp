@@ -163,6 +163,8 @@ public:
   friend QPolynomial operator-(const QPolynomial &lhs, const QPolynomial &rhs);
   friend QPolynomial operator*(const QPolynomial &lhs, const QPolynomial &rhs);
 
+  friend QPolynomial multiplyByQPower(const QPolynomial &poly, int power);
+
   /**
    * Get access to the underlying FLINT polynomial (for advanced operations)
    */
@@ -193,22 +195,10 @@ public:
   int operator[](int power) const { return getCoefficient(power); }
 };
 
-/**
- * Multiply QPolynomial by q^power (shift all exponents by power)
- * Compatible with bilvector's multiplyByQPower
- */
-inline QPolynomial multiplyByQPower(const QPolynomial& poly, int power) {
-  if (power == 0) {
-    return poly;
-  }
-
-  QPolynomial result;
-  for (int e = poly.getMinPower(); e <= poly.getMaxPower(); ++e) {
-    int coeff = poly.getCoefficient(e);
-    if (coeff != 0) {
-      result.setCoefficient(e + power, coeff);
-    }
-  }
-
+// A Laurent shift changes only the origin of the FLINT coefficient array.
+inline QPolynomial multiplyByQPower(const QPolynomial &poly, int power) {
+  QPolynomial result(poly);
+  if (!result.isZero())
+    result.minPower += power;
   return result;
 }

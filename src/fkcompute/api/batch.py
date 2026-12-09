@@ -6,7 +6,7 @@ from configuration files.
 """
 
 import logging
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, Optional, Union
 
 from .presets import PRESETS
 from ..infra.config import load_config_file
@@ -39,7 +39,7 @@ def _apply_preset(config: Dict[str, Any], context: str = "") -> Dict[str, Any]:
     return merged
 
 
-def fk_from_config(config_path: str) -> Union[Dict[str, Any], Dict[str, Dict[str, Any]]]:
+def fk_from_config(config_path: str, *, backend: Optional[str] = None) -> Union[Dict[str, Any], Dict[str, Dict[str, Any]]]:
     """
     Handle FK computation from JSON/YAML configuration files.
 
@@ -60,7 +60,7 @@ def fk_from_config(config_path: str) -> Union[Dict[str, Any], Dict[str, Dict[str
 
     # Check if this is a batch configuration
     if "computations" in config_data:
-        return fk_batch_from_config(config_data, config_path)
+        return fk_batch_from_config(config_data, config_path, backend=backend)
 
     # Single computation mode
     braid = config_data.get("braid")
@@ -84,13 +84,15 @@ def fk_from_config(config_path: str) -> Union[Dict[str, Any], Dict[str, Dict[str
     comp_config = _apply_preset(
         {k: v for k, v in config_data.items() if k not in ("braid", "degree", "name")}
     )
+    if backend is not None:
+        comp_config["backend"] = backend
     configure_logging(comp_config.get("verbose", False))
     return _fk_compute(braid, degree, **comp_config)
 
 
 def fk_batch_from_config(
     config_data: Dict[str, Any],
-    config_path: str
+    config_path: str, *, backend: Optional[str] = None
 ) -> Dict[str, Dict[str, Any]]:
     """
     Execute batch FK computations from configuration data.
@@ -145,6 +147,8 @@ def fk_batch_from_config(
 
         comp_config = _apply_preset(comp_config, context=f" for computation '{comp_name}'")
 
+        if backend is not None:
+            comp_config["backend"] = backend
         verbose = comp_config.get("verbose", False)
         configure_logging(verbose)
 

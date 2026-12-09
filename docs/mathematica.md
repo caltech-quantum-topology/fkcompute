@@ -4,18 +4,20 @@ This repo includes a Wolfram Language wrapper (Paclet) under `mathematica/FkComp
 
 It calls into Python via a small JSON bridge implemented in `src/fkcompute/mathematica_bridge.py`.
 
+Open [GettingStarted.nb](../mathematica/GettingStarted.nb) in Mathematica for an executable walkthrough.
+
 ## Requirements
 
 - Mathematica 12+
 - Python 3.9+ with `fkcompute` installed
-- SymPy if you want symbolic expressions returned (recommended)
+- Paclet 0.2.2 requires the Python bridge from the same release or checkout.
 
 ## Install The Paclet
 
 From Mathematica:
 
 ```wl
-PacletInstall[Directory["/path/to/fk-compute/mathematica/FkCompute"]]
+PacletInstall["/path/to/fkcompute/mathematica/FkCompute.paclet"]
 Needs["FkCompute`"]
 ```
 
@@ -24,14 +26,53 @@ Needs["FkCompute`"]
 Compute from a braid + degree:
 
 ```wl
-res = FkCompute[{1, 1, 1}, 2];
+res = FK[{1, 1, 1}, 2];
+braid820 = {1, 1, 1, -2, -1, -1, -1, -2};
+datum = FkCompute`InversionDatum[braid820];
+res = FK[braid820, 2, datum];
+signs = datum["inversion_data"];
 ```
 
 Compute from a YAML/JSON config file (same format as the `fk config` CLI):
 
 ```wl
-res = FkCompute["config.yaml"];
+res = FK["config.yaml"];
 ```
+
+Enumerate the distinct valid assignments from the permutation search on the exact braid word. The result is an empty list when no candidate passes.
+
+```wl
+braids = <|"L9n18{0}" -> {-1, -2, -2, -2, -1, -2, -2, -2, -1},
+           "L9n18{1}" -> {2, -3, 2, 3, 1, 2, -3, 2, 3, 1}|>;
+data = Map[FkCompute`InversionData, braids];
+Map[Function[datums, Lookup[datums, "inversion_data"]], data]
+```
+
+## CUDA backend
+
+On Linux, install the packages from this checkout into the Python environment that
+Mathematica uses. Building the helper from source requires a CUDA toolkit and
+CMake 3.24 or later. Installing its prebuilt wheel only requires a compatible
+NVIDIA driver at runtime.
+
+```bash
+python -m pip install . ./cuda
+```
+
+```wl
+SetFkComputePythonExecutable["/path/to/that/environment/bin/python"];
+FK[{1, -2, 1, -2}, 31, "Backend" -> "CUDA"]
+result = FK[{1, -2, 1, -2}, 31, "Backend" -> "Auto", "ReturnType" -> "Association"];
+result["metadata"]["backend"]
+```
+
+The CUDA kernel supports the prepared figure-eight state sum at degrees 1–64.
+`"CUDA"` requires a matching input and device. `"Auto"` falls back to CPU when
+either is unavailable. `"CPU"` selects OpenMP. Omitting the option or using
+`Automatic` inherits the Python default (CPU) or the config file setting.
+An explicit option on `FK["run.json", ...]` overrides the file setting for every
+job. Config files use lowercase `backend` values. Batch failures appear under
+the affected job name. Each notebook call starts its own Python process.
 
 ## Options
 
@@ -50,7 +91,7 @@ Common ones:
 Example:
 
 ```wl
-res = FkCompute[{1, -2, 1, -2}, 3,
+res = FK[{1, -2, 1, -2}, 3,
   "Symbolic" -> True,
   "Threads" -> 8,
   "Preset" -> "parallel",
@@ -60,14 +101,13 @@ res = FkCompute[{1, -2, 1, -2}, 3,
 
 ## What Gets Returned?
 
-Compute calls (`FkCompute[braid, degree, ...]`):
+Braid calls return an exact Wolfram expression by default. Set
+`"ReturnType" -> "Association"` for the sparse terms and metadata. Both return
+types work without SymPy. Config calls return the result association.
 
-- If SymPy is available in the Python environment, the bridge returns a string formatted in Mathematica syntax, and the Paclet converts it to a Wolfram Language expression.
-- If SymPy is not available, the bridge returns the full JSON result dict, and the Paclet returns it as an Association.
-
-Config calls (`FkCompute["config.yaml"]`) always return the full result dict (Association).
-
-Internally, the bridge supports returning the full dict for compute calls via a `full` flag in the JSON request; the Paclet currently exposes the default behavior.
+Rebuild the archive with `python mathematica/build_paclet.py`. With a licensed
+kernel and the matching Python package installed, run
+`wolframscript -file mathematica/test_paclet.wls` to test the installed archive.
 
 ## Debugging
 
@@ -87,10 +127,4 @@ $FkComputePythonExecutable = "/usr/bin/python3";
 
 ```bash
 python -m fkcompute.mathematica_bridge <<<'{"mode":"version"}'
-```
-
-- If symbolic formatting fails, install SymPy in the same environment:
-
-```bash
-pip install "fkcompute[symbolic]"
 ```

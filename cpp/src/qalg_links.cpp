@@ -471,12 +471,9 @@ QPolynomialType QBinomialNegative(int upperLimit, int lowerLimit) {
 
   // Apply (-1)^k factor
   if (k % 2 != 0) { // k odd → multiply by -1
-    int minExp = result.getMaxNegativeIndex();
-    int maxExp = result.getMaxPositiveIndex();
-    for (int e = minExp; e <= maxExp; ++e) {
-      int coeff = result.getCoefficient(e);
-      result.setCoefficient(e, -coeff);
-    }
+    QPolynomialType minusOne;
+    minusOne.setCoefficient(0, -1);
+    result *= minusOne;
   }
 
   // Cache the computed result
