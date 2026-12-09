@@ -58,7 +58,9 @@ def test_shared_factor_cancellation(cuda_library, monkeypatch, pivot):
     shape[pivot] = 6
     # Exercise two CRT primes and the nonzero spectator shift.
     plan = (6, 2, 3, [0, 0, 0], states, [0, 0], shape, 0, 16, cuda.PRIMES[0], 1)
-    monkeypatch.setattr(cuda, "state_plan", lambda _: plan)
+    monkeypatch.setattr(cuda, "state_plan", lambda *_: plan)
+    # Split the x_0 difference across device row tiles.
+    monkeypatch.setattr(cuda, "_RESIDUE_TILE_BYTES", 2 * 16 * 4)
     result = cuda.compute_generic(None, cuda_library)
     actual = {(tuple(t["x"]), v["q"]): int(v["c"])
               for t in result["terms"] for v in t["q_terms"]}
@@ -74,3 +76,30 @@ def test_shared_factor_cancellation(cuda_library, monkeypatch, pivot):
                     key = tuple(x), q
                     expected[key] = expected.get(key, 0) + coeff
     assert actual == {k: v for k, v in expected.items() if v}
+
+
+def test_large_signed_crt():
+    import numpy as np
+
+    primes = cuda.PRIMES
+    target = np.array([-(2**74), 2**77, 0], dtype=object)
+    lifted, modulus = None, 1
+    for i, p in enumerate(primes):
+        residues = (target % p).astype(np.int64)
+        lifted = cuda._lift_residues(lifted, residues, modulus, p)
+        assert lifted.dtype == (np.int64 if i < 2 else object)
+        modulus *= p
+    lifted[lifted > modulus // 2] -= modulus
+    assert lifted.tolist() == target.tolist()
+
+
+def test_native_spool_matches_legacy_export(tmp_path):
+    import numpy as np
+
+    fk([1, -2] * 3, 5, backend="cpu", save_data=True, save_dir=str(tmp_path), name="plan")
+    path = tmp_path / "plan_ilp.csv"
+    native = cuda.state_plan(path)
+    legacy = cuda._legacy_state_plan(path)
+    assert native[:4] == legacy[:4]
+    np.testing.assert_array_equal(native[4], legacy[4])
+    assert native[5:] == legacy[5:]

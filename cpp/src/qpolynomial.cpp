@@ -365,95 +365,46 @@ int QPolynomial::nTerms() const {
   return count;
 }
 
+void QPolynomial::addShifted(const QPolynomial &source, int shift, bool subtract) {
+  if (source.isZero())
+    return;
+  if (this == &source && shift != 0) {
+    QPolynomial copy(source);
+    addShifted(copy, shift, subtract);
+    return;
+  }
+  const int origin = source.minPower + shift;
+  if (isZero()) {
+    minPower = origin;
+    if (subtract)
+      fmpz_poly_neg(poly, source.poly);
+    else
+      fmpz_poly_set(poly, source.poly);
+    return;
+  }
+  if (origin < minPower) {
+    fmpz_poly_shift_left(poly, poly, minPower - origin);
+    minPower = origin;
+  }
+  auto combine = subtract ? fmpz_poly_sub : fmpz_poly_add;
+  if (origin == minPower) {
+    combine(poly, poly, source.poly);
+  } else {
+    fmpz_poly_t aligned;
+    fmpz_poly_init(aligned);
+    fmpz_poly_shift_left(aligned, source.poly, origin - minPower);
+    combine(poly, poly, aligned);
+    fmpz_poly_clear(aligned);
+  }
+}
+
 QPolynomial &QPolynomial::operator+=(const QPolynomial &other) {
-  if (other.isZero())
-    return *this;
-  if (this->isZero()) {
-    *this = other;
-    return *this;
-  }
-
-  // Find the new minimum power
-  int newMinPower = std::min(this->minPower, other.minPower);
-
-  // Calculate how much each polynomial needs to be shifted
-  int thisShift = this->minPower - newMinPower;
-  int otherShift = other.minPower - newMinPower;
-
-  // Create temporary polynomials with proper alignment
-  fmpz_poly_t thisAligned, otherAligned;
-  fmpz_poly_init(thisAligned);
-  fmpz_poly_init(otherAligned);
-
-  // Align this polynomial
-  if (thisShift > 0) {
-    fmpz_poly_shift_left(thisAligned, this->poly, thisShift);
-  } else {
-    fmpz_poly_set(thisAligned, this->poly);
-  }
-
-  // Align other polynomial
-  if (otherShift > 0) {
-    fmpz_poly_shift_left(otherAligned, other.poly, otherShift);
-  } else {
-    fmpz_poly_set(otherAligned, other.poly);
-  }
-
-  // Perform addition
-  fmpz_poly_add(this->poly, thisAligned, otherAligned);
-  this->minPower = newMinPower;
-
-  fmpz_poly_clear(thisAligned);
-  fmpz_poly_clear(otherAligned);
-
+  addShifted(other, 0);
   return *this;
 }
 
 QPolynomial &QPolynomial::operator-=(const QPolynomial &other) {
-  if (other.isZero())
-    return *this;
-
-  // Handle case where this is zero
-  if (this->isZero()) {
-    *this = other;
-    // Negate all coefficients
-    fmpz_poly_neg(this->poly, this->poly);
-    return *this;
-  }
-
-  // Find the new minimum power
-  int newMinPower = std::min(this->minPower, other.minPower);
-
-  // Calculate how much each polynomial needs to be shifted
-  int thisShift = this->minPower - newMinPower;
-  int otherShift = other.minPower - newMinPower;
-
-  // Create temporary polynomials with proper alignment
-  fmpz_poly_t thisAligned, otherAligned;
-  fmpz_poly_init(thisAligned);
-  fmpz_poly_init(otherAligned);
-
-  // Align this polynomial
-  if (thisShift > 0) {
-    fmpz_poly_shift_left(thisAligned, this->poly, thisShift);
-  } else {
-    fmpz_poly_set(thisAligned, this->poly);
-  }
-
-  // Align other polynomial
-  if (otherShift > 0) {
-    fmpz_poly_shift_left(otherAligned, other.poly, otherShift);
-  } else {
-    fmpz_poly_set(otherAligned, other.poly);
-  }
-
-  // Perform subtraction
-  fmpz_poly_sub(this->poly, thisAligned, otherAligned);
-  this->minPower = newMinPower;
-
-  fmpz_poly_clear(thisAligned);
-  fmpz_poly_clear(otherAligned);
-
+  addShifted(other, 0, true);
   return *this;
 }
 

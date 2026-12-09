@@ -246,10 +246,10 @@ class Symbol:
                 string = '-'
             if index == 0:
                 string += str(abs(coeff))
-            elif abs(coeff) != 1:
-                string += str(abs(coeff)) + syms[index]
             else:
-                string += syms[index]
+                if abs(coeff) != 1:
+                    string += str(abs(coeff))
+                string += syms[index] if index < len(syms) else f"v{index}"
         if string == '':
             string = '0'
         return string

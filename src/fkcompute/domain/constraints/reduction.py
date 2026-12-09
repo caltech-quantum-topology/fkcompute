@@ -5,7 +5,7 @@ This module provides functions for reducing and simplifying constraint systems
 through various propagation rules.
 """
 
-from typing import List, Dict, Any, Type
+from typing import Optional, List, Dict, Any, Type
 
 from ..braid.types import ZERO_STATE, NEG_ONE_STATE
 from .relations import _sort_any, Leq, Less, Zero, NegOne, Alias, Conservation
@@ -232,8 +232,10 @@ def reduce_relations(relations: List, verbose: bool = False) -> List:
     return _sort_any(relations)
 
 
-def full_reduce(relations: List, verbose: bool = False, max_depth: int = 20) -> List:
+def full_reduce(relations: List, verbose: bool = False, max_depth: Optional[int] = None) -> List:
     """Fully reduce relations by repeatedly applying reduction rules until fixed point."""
+    if max_depth is None:
+        max_depth = max(20, len(relations) + 1)
     for _ in range(max_depth):
         new_relations = reduce_relations(relations, verbose=verbose)
         if set(relations) == set(new_relations):

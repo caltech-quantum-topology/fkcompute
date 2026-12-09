@@ -152,6 +152,8 @@ public:
   /**
    * Arithmetic operators
    */
+  void negate() { fmpz_poly_neg(poly, poly); }
+  void addShifted(const QPolynomial &source, int shift, bool subtract = false);
   QPolynomial &operator+=(const QPolynomial &other);
   QPolynomial &operator-=(const QPolynomial &other);
   QPolynomial &operator*=(const QPolynomial &other);

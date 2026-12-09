@@ -6,6 +6,7 @@
 #include "fk/qalg_links.hpp"
 #include "fk/string_to_int.hpp"
 #include "graph_search.h"
+#include "cuda_state_spool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -230,22 +231,28 @@ FKComputationEngine::FKComputationEngine(const FKConfiguration &config)
 }
 
 
-void FKComputationEngine::computeForAngles(const std::vector<int> &angles, std::ostream *states) {
-  processAngles(angles, states, nullptr);
+void FKComputationEngine::computeForAngles(const std::vector<int> &angles, std::ostream *states, bool binary_states) {
+  processAngles(angles, states, nullptr, binary_states);
 }
 
 #if POLYNOMIAL_TYPE == 1
 void FKComputationEngine::computeBatch(const std::vector<std::vector<int>> &points,
                                        size_t begin, size_t end) {
+  accumulateBatch(points, begin, end);
+  getResult(); // Also update references returned before this public call.
+}
+
+void FKComputationEngine::accumulateBatch(const std::vector<std::vector<int>> &points,
+                                          size_t begin, size_t end) {
   FlintFactorSweep sweep;
   for (size_t i = begin; i < end; ++i)
     processAngles(points[i], nullptr, &sweep);
-  sweep.accumulate(result_, config_.degree);
+  sweep.accumulate(pending_rows_, config_.degree);
 }
 #endif
 
 void FKComputationEngine::processAngles(const std::vector<int> &angles, std::ostream *states,
-                                        FlintFactorSweep *sweep) {
+                                        FlintFactorSweep *sweep, bool binary_states, CudaStateSpool *spool) {
   computeNumericalAssignments(angles);
   //
   // Calculate power accumulators
@@ -342,14 +349,27 @@ void FKComputationEngine::processAngles(const std::vector<int> &angles, std::ost
   }
 
   if (states) {
-    *states << initial_coefficient << ' ' << q_power_accumulator;
-    for (int x : x_power_accumulator) *states << ' ' << x;
+    std::vector<int32_t> descriptor;
+    if (spool) descriptor.reserve(2 + config_.components + 6 * config_.crossings);
+    auto write = [&](int32_t value, bool first = false) {
+      if (spool) descriptor.push_back(value);
+      else if (binary_states)
+        states->write(reinterpret_cast<const char *>(&value), sizeof(value));
+      else {
+        if (!first) *states << ' ';
+        *states << value;
+      }
+    };
+    write(initial_coefficient, true);
+    write(q_power_accumulator);
+    for (int x : x_power_accumulator) write(x);
     for (int i = 0; i < config_.crossings; ++i) {
       auto f = crossing(i);
-      *states << ' ' << f.component << ' ' << f.upper << ' ' << f.lower
-              << ' ' << f.length << ' ' << f.start << ' ' << f.inverse;
+      for (int v : {f.component, f.upper, f.lower, f.length, f.start, int(f.inverse)})
+        write(v);
     }
-    *states << '\n';
+    if (spool) spool->append(*states, descriptor);
+    else if (!binary_states) *states << '\n';
     return;
   }
 
@@ -367,7 +387,7 @@ void FKComputationEngine::processAngles(const std::vector<int> &angles, std::ost
       if (!f.inverse && f.length < 0)
         return;
       if (f.lower != 0) {
-        coefficient *= QBinomial(f.upper, f.lower);
+        coefficient *= cachedQBinomial(f.upper, f.lower);
         if (coefficient.isZero())
           return;
       }
@@ -465,7 +485,20 @@ FKComputationEngine::crossingFactor(const std::vector<int> &max_x_degrees) {
   return shared_result;
 }
 
+const PolynomialType &FKComputationEngine::getResult() const {
+#if POLYNOMIAL_TYPE == 1
+  if (!pending_rows_.empty()) {
+    result_.addRows(pending_rows_);
+    pending_rows_.clear();
+  }
+#endif
+  return result_;
+}
+
 void FKComputationEngine::reset() {
+#if POLYNOMIAL_TYPE == 1
+  pending_rows_.clear();
+#endif
   result_ = PolynomialType(config_.components, config_.degree);
   x_fractional_powers_.clear();
   q_fractional_power_ = 0.0;
@@ -515,19 +548,27 @@ void FKResultWriter::writeToText(const PolynomialType &result,
 
 // FKComputation implementation
 void FKComputation::compute(const std::string &input_filename,
-                            const std::string &output_filename,
-                            int num_threads, bool export_states) {
-
-  FKConfiguration config = parser_.parseFromFile(input_filename);
-
-  // Call the config-based compute method
-  compute(config, output_filename, num_threads, export_states);
+                            const std::string &output_filename, int num_threads,
+                            bool export_states, bool binary_states) {
+  compute(parser_.parseFromFile(input_filename), output_filename, num_threads,
+          export_states, binary_states);
 }
 
 void FKComputation::compute(const FKConfiguration &config,
-                            const std::string &output_filename,
-                            int num_threads, bool export_states) {
+                            const std::string &output_filename, int num_threads,
+                            bool export_states, bool binary_states) {
+  computeImpl(config, output_filename, num_threads, export_states, binary_states, false);
+}
 
+void FKComputation::exportCudaPlan(const std::string &input_filename,
+                                   const std::string &output_filename, int num_threads) {
+  computeImpl(parser_.parseFromFile(input_filename), output_filename, num_threads,
+              true, true, true);
+}
+
+void FKComputation::computeImpl(const FKConfiguration &config,
+                                const std::string &output_filename, int num_threads,
+                                bool export_states, bool binary_states, bool normalized) {
   if (!config.isValid()) {
     throw std::runtime_error("Invalid configuration provided");
   }
@@ -546,58 +587,78 @@ void FKComputation::compute(const FKConfiguration &config,
     throw std::runtime_error("No valid criteria found");
   }
 
-  std::vector<std::vector<int>> all_points;
-#if POLYNOMIAL_TYPE == 1
-  all_points = enumerateFlintPoints(valid_criteria);
-#else
-  {
-    const auto assignments = assignVariables(valid_criteria);
-    for (const auto &assignment : assignments) {
-      auto points = enumeratePoints(assignment);
-      all_points.insert(all_points.end(), std::make_move_iterator(points.begin()),
-                        std::make_move_iterator(points.end()));
-    }
-  }
-#endif
-  std::cout << "Total points: " << all_points.size() << std::endl;
-
+  CudaStateSpool spool(config.degree, config.components);
+  std::ofstream out;
   if (export_states) {
-    std::ofstream out(output_filename);
     out.exceptions(std::ios::badbit | std::ios::failbit);
+    out.open(output_filename, std::ios::binary);
     out << config.degree << ' ' << config.components << ' ' << config.crossings << '\n';
-    for (const auto &point : all_points) engines_[0]->computeForAngles(point, &out);
-    out << "offsets " << engines_[0]->getQFractionalPower();
-    for (double offset : engines_[0]->getXFractionalPowers()) out << ' ' << offset;
-    out << '\n';
-    out.close();
-    return;
   }
 
+  std::vector<std::vector<int>> points;
+  auto evaluate_chunk = [&]() {
 #if POLYNOMIAL_TYPE == 1
-  // Bound live partial sums per worker while retaining enough batches to
-  // distribute small inputs across the requested threads.
-  const size_t batch_size = std::max<size_t>(1, std::min<size_t>(64, all_points.size() / num_threads));
+    const size_t batch_size = std::clamp<size_t>(points.size() / (num_threads == 1 ? 1 : size_t(num_threads) * 4), 1, 256);
 #else
-  const size_t batch_size = 1;
+    const size_t batch_size = 1;
 #endif
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic) num_threads(num_threads)
 #endif
-  for (size_t begin = 0; begin < all_points.size(); begin += batch_size) {
+    for (size_t begin = 0; begin < points.size(); begin += batch_size) {
 #ifdef _OPENMP
-    int thread_id = omp_get_thread_num();
+      int thread_id = omp_get_thread_num();
 #else
-    int thread_id = 0;
+      int thread_id = 0;
 #endif
 #if POLYNOMIAL_TYPE == 1
-    engines_[thread_id]->computeBatch(all_points, begin, std::min(begin + batch_size, all_points.size()));
+      engines_[thread_id]->accumulateBatch(points, begin, std::min(begin + batch_size, points.size()));
 #else
-    engines_[thread_id]->computeForAngles(all_points[begin]);
+      engines_[thread_id]->computeForAngles(points[begin]);
 #endif
+    }
+    points.clear();
+  };
+  size_t total = 0;
+  const size_t chunk_size = size_t(num_threads) * (num_threads == 1 ? 256 : 1024);
+  auto emit = [&](const std::vector<int> &point) {
+    ++total;
+    if (export_states) {
+      engines_[0]->processAngles(point, &out, nullptr, binary_states, normalized ? &spool : nullptr);
+    } else {
+      points.push_back(point);
+      if (points.size() == chunk_size) evaluate_chunk();
+    }
+  };
+#if POLYNOMIAL_TYPE == 1
+  enumerateFlintPoints(valid_criteria, emit);
+#else
+  for (const auto &assignment : assignVariables(valid_criteria))
+    for (const auto &point : enumeratePoints(assignment)) emit(point);
+#endif
+  std::cout << "Total points: " << total << std::endl;
+  if (export_states) {
+    if (normalized) {
+      spool.finish(output_filename, engines_[0]->getXFractionalPowers(), engines_[0]->getQFractionalPower());
+    } else if (binary_states) {
+      // Native-endian rows of int32 followed by the q and x offsets as doubles.
+      double q = engines_[0]->getQFractionalPower();
+      out.write(reinterpret_cast<const char *>(&q), sizeof(q));
+      for (double x : engines_[0]->getXFractionalPowers())
+        out.write(reinterpret_cast<const char *>(&x), sizeof(x));
+    } else {
+      out << "offsets " << engines_[0]->getQFractionalPower();
+      for (double x : engines_[0]->getXFractionalPowers()) out << ' ' << x;
+      out << '\n';
+    }
+    out.close();
+    return;
   }
+  if (!points.empty()) evaluate_chunk();
   // Combine results and perform final computations
-  PolynomialType result(config_.components, 0);
   int num_engines = engines_.size();
+#if POLYNOMIAL_TYPE != 1
+  PolynomialType result(config_.components, 0);
   for (int engine_idx = 0; engine_idx < num_engines; ++engine_idx) {
     result += engines_[engine_idx]->getResult();
   }
@@ -609,6 +670,7 @@ void FKComputation::compute(const FKConfiguration &config,
   offset.setCoefficient(0, xPowers, 1);
   result *= offset;
   result = result.truncate(config_.degree - 1);
+#endif
   // engine_[0] may have processed no points under dynamic OpenMP scheduling,
   // so scan all engines for the first one that captured fractional powers.
   std::vector<double> overall_x_powers;
@@ -621,7 +683,20 @@ void FKComputation::compute(const FKConfiguration &config,
       break;
     }
   }
+#if POLYNOMIAL_TYPE == 1
+  // Keep the first worker's partial result observable through getLastResult().
+  FlintFactorSweep::Rows rows = engines_.front()->pending_rows_;
+  for (int i = 1; i < num_engines; ++i) {
+    auto &partial = engines_[i]->pending_rows_;
+    rows.merge(partial);
+    for (const auto &[x, q] : partial)
+      rows[x] += q;
+  }
+  FlintFactorSweep::writeResult(rows, config_.degree, config_.components,
+                                output_filename, overall_x_powers, overall_q_power);
+#else
   writer_.writeToJson(result, output_filename, overall_x_powers, overall_q_power);
+#endif
 }
 
 const PolynomialType &FKComputation::getLastResult() const {
@@ -828,8 +903,9 @@ std::vector<std::vector<int>> FKComputation::enumeratePointsFromValue(
 
 
 #if POLYNOMIAL_TYPE == 1
-std::vector<std::vector<int>>
-FKComputation::enumerateFlintPoints(const ValidatedCriteria &validated) {
+void FKComputation::enumerateFlintPoints(
+    const ValidatedCriteria &validated,
+    const std::function<void(const std::vector<int> &)> &emit) {
   // Keep the established variable order and its finite bounds. Additionally
   // project every leaf inequality onto each prefix: once all later positive
   // coefficients have been assigned, setting the remaining variables to zero
@@ -873,10 +949,9 @@ FKComputation::enumerateFlintPoints(const ValidatedCriteria &validated) {
   const auto first = convertBoundsToVector(validated.first_bounds);
   auto budgets = validated.degrees;
   auto point = validated.initial_point;
-  std::vector<std::vector<int>> points;
   auto visit = [&](auto &self, size_t depth) -> void {
     if (depth == order.size()) {
-      points.push_back(point);
+      emit(point);
       return;
     }
     int64_t lower = 0;
@@ -913,7 +988,6 @@ FKComputation::enumerateFlintPoints(const ValidatedCriteria &validated) {
     }
   };
   visit(visit, 0);
-  return points;
 }
 #endif
 

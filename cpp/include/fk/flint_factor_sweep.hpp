@@ -22,10 +22,12 @@ public:
 
   void add(const std::vector<Factor> &factors, const std::vector<int> &x,
            const QPolynomial &coefficient);
-  void accumulate(FMPoly &result, int degree);
+  using Rows = std::map<std::vector<int>, QPolynomial>;
+  static void writeResult(Rows &rows, int degree, int components, const std::string &filename,
+                          const std::vector<double> &offsets, double q_offset);
+  void accumulate(Rows &result, int degree);
 
 private:
-  using Rows = std::map<std::vector<int>, QPolynomial>;
   struct Node {
     size_t parent;
     Factor factor;

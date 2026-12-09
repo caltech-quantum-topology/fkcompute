@@ -1,4 +1,5 @@
 """Finite-field evaluation and integer reconstruction of FK state sums."""
+from contextlib import contextmanager
 import ctypes
 import subprocess
 import tempfile
@@ -96,24 +97,29 @@ def compute_cuda(path, degree):
     evaluate = library.fk_evaluate_host
     evaluate.restype = ctypes.c_char_p
     evaluate.argtypes = [ctypes.c_uint] + [ctypes.c_int]*3 + [ctypes.c_void_p]*3
+    device_transform = getattr(library, "fk_figure_residues", None)
+    if device_transform:
+        device_transform.restype = ctypes.c_char_p
+        device_transform.argtypes = [*evaluate.argtypes, ctypes.c_int, ctypes.c_uint]
     states, low, high, primes = geometry(degree)
     angles = np.array(states, dtype=np.int32)
     n = 1 << (high-low).bit_length()
-    lifted = np.zeros((degree, n), dtype=object)
+    lifted = None
     modulus = 1
     for p in primes:
         omega = pow(3, (p-1)//n, p)
         powers = np.array([pow(omega, i, p) for i in range(n)], dtype=np.int64)
         table = powers.astype(np.uint32)
-        raw = np.empty((degree, n), dtype=np.int64)
-        error = evaluate(p, degree, n, len(states), angles.ctypes.data, table.ctypes.data, raw.ctypes.data)
+        raw = np.empty((degree, n), dtype=np.uint32 if device_transform else np.int64)
+        args = (p, degree, n, len(states), angles.ctypes.data, table.ctypes.data, raw.ctypes.data)
+        error = device_transform(*args, low, pow(n, -1, p)) if device_transform else evaluate(*args)
         if error:
             raise RuntimeError("CUDA evaluation failed: " + error.decode())
         raw %= p
-        samples = -raw
+        samples = -raw.astype(np.int64, copy=False)
         samples[1:] += raw[:-1]
-        residues = inverse_ntt(samples, powers, low, p)
-        lifted += modulus * (((residues-lifted) * pow(modulus, -1, p)) % p)
+        residues = samples % p if device_transform else inverse_ntt(samples, powers, low, p)
+        lifted = _lift_residues(lifted, residues, modulus, p)
         modulus *= p
     lifted[lifted > modulus//2] -= modulus
     terms = []
@@ -165,55 +171,74 @@ def _normalize_state(data, degree, components):
     return [sign, monomial, *shifts, *factors], lo, hi, weight, extent, max_k
 
 
-def state_plan(path):
+def _legacy_state_plan(path):
     """Export the same lattice points, monomials and crossing factors used by OpenMP."""
     with tempfile.TemporaryDirectory(prefix="fk_states_") as folder:
         output = Path(folder) / "states"
-        process = subprocess.run(
-            [
-                binary_path("fk_main"),
-                str(Path(path).with_suffix("")),
-                str(output),
-                "--export-states",
-            ],
-            text=True,
-            capture_output=True,
-        )
+        command = [binary_path("fk_main"), str(Path(path).with_suffix("")), str(output)]
+        option = "--export-states-binary"
+        process = subprocess.run([*command, option], text=True, capture_output=True)
+        binary = True
+        if process.returncode and f"Unknown option: {option}" in process.stderr:
+            binary = False
+            process = subprocess.run([*command, "--export-states"], text=True, capture_output=True)
         if process.returncode and "Unknown option: --export-states" in process.stderr:
             raise CudaUnavailable("Rebuild fk_main with CUDA state-export support.")
         if process.returncode:
             raise RuntimeError("FK state enumeration failed: " + process.stderr.strip())
-        with output.open() as stream:
-            degree, components, crossings = map(int, next(stream).split())
-            states = []
-            q_min = q_max = bound = max_k = 0
-            xmin = [degree] * components
-            xmax = [-float("inf")] * components
-            for line in stream:
-                if line.startswith("offsets "):
-                    offsets = list(map(float, line.split()[1:]))
-                    break
-                normalized = _normalize_state(
-                    list(map(int, line.split())), degree, components
-                )
-                if normalized is None:
-                    continue
-                descriptor, lo, hi, weight, extent, width = normalized
-                states.append(descriptor)
-                max_k = max(max_k, width)
-                q_min, q_max = min(q_min, lo), max(q_max, hi)
-                bound += 2 * weight  # includes multiplication by x_0 - 1
-                for c, x in enumerate(descriptor[2 : 2 + components]):
-                    xmin[c] = min(xmin[c], x)
-                    xmax[c] = max(xmax[c], min(degree - 1, x + extent[c] + int(c == 0)))
+        with output.open("rb") as stream:
+            degree, components, crossings = map(int, stream.readline().split())
+            width = 2 + components + 6 * crossings
+            if binary:
+                remaining = output.stat().st_size - stream.tell()
+                offsets_count = 1 if remaining == 8 else 1 + components
+                count, extra = divmod(remaining - offsets_count * 8, 4 * width)
+                if count < 0 or extra:
+                    raise ValueError("Incomplete FK state export")
+                states = np.fromfile(stream, dtype=np.int32, count=count * width).reshape(count, width)
+                offsets = np.fromfile(stream, dtype=np.float64, count=offsets_count).tolist()
             else:
-                raise ValueError("Incomplete FK state export")
-    shape = [int(b - a + 1) for a, b in zip(xmin, xmax)] if states else []
+                # Compatibility with executables predating packed export.
+                records = []
+                for line in stream:
+                    if line.startswith(b"offsets "):
+                        offsets = list(map(float, line.split()[1:]))
+                        break
+                    records.append(list(map(int, line.split())))
+                else:
+                    raise ValueError("Incomplete FK state export")
+                states = np.asarray(records, dtype=np.int32).reshape(-1, width)
+
+    q_min = q_max = bound = max_k = kept = 0
+    xmin = [degree] * components
+    xmax = [-float("inf")] * components
+    for row in states:
+        normalized = _normalize_state(row.tolist(), degree, components)
+        if normalized is None:
+            continue
+        descriptor, lo, hi, weight, extent, width = normalized
+        # All supported root orders divide 2**31. Preserve the residue even
+        # if negative-binomial normalization produced a large monomial.
+        descriptor[1] %= 1 << 31
+        try:
+            states[kept] = descriptor
+        except OverflowError as exc:
+            raise CudaUnavailable("State descriptor exceeds CUDA indexing capacity.") from exc
+        kept += 1
+        max_k = max(max_k, width)
+        q_min, q_max = min(q_min, lo), max(q_max, hi)
+        bound += 2 * weight
+        for c, x in enumerate(descriptor[2 : 2 + components]):
+            xmin[c] = min(xmin[c], x)
+            xmax[c] = max(xmax[c], min(degree - 1, x + extent[c] + int(c == 0)))
+    states = states[:kept]
+    shape = [int(b - a + 1) for a, b in zip(xmin, xmax)] if kept else []
     roots = 1 << (q_max - q_min).bit_length()
-    for state in states:
-        state[1] %= roots
-        for c in range(components):
-            state[2 + c] -= xmin[c]
+    if roots >= 2**31 or any(size >= 2**31 for size in shape):
+        raise CudaUnavailable("Requested transform or component grid exceeds CUDA indexing capacity.")
+    if kept:
+        states[:, 1] %= roots
+        states[:, 2 : 2 + components] -= xmin
     return (
         degree,
         components,
@@ -227,6 +252,64 @@ def state_plan(path):
         bound,
         max_k,
     )
+
+
+def state_plan(path, folder=None):
+    """Prepare normalized descriptors and exact bounds for all transform primes."""
+    if folder is None:
+        with tempfile.TemporaryDirectory(prefix="fk_states_") as tmp:
+            plan = state_plan(path, tmp)
+            # Standalone callers own their data after this directory closes.
+            try:
+                return (*plan[:4], np.array(plan[4]), *plan[5:])
+            finally:
+                if isinstance(plan[4], np.memmap):
+                    plan[4]._mmap.close()
+    output = Path(folder) / "plan"
+    option = "--export-cuda-plan"
+    cmd = [binary_path("fk_main"), str(Path(path).with_suffix("")), str(output), option]
+    process = subprocess.run(cmd, text=True, capture_output=True)
+    if process.returncode:
+        if f"Unknown option: {option}" in process.stderr:
+            return _legacy_state_plan(path)
+        if "CUDA indexing capacity" in process.stderr:
+            raise CudaUnavailable(process.stderr.strip())
+        raise RuntimeError("FK state enumeration failed: " + process.stderr.strip())
+    summary, minima, maxima, fractional = output.with_suffix(".meta").read_text().splitlines()
+    low, high, width, bound = summary.split()
+    origin = list(map(int, minima.split()))
+    offsets = list(map(float, fractional.split()))
+    roots = 1 << (int(high) - int(low)).bit_length()
+    with output.open("rb") as stream:
+        degree, components, crossings = map(int, stream.readline().split())
+        stride = 2 + components + 6 * crossings
+        count, extra = divmod(output.stat().st_size - stream.tell(), stride * 4)
+        if extra:
+            raise ValueError("Incomplete normalized FK state export")
+        shape = [b-a+1 for a,b in zip(origin, map(int, maxima.split()))] if count else []
+        if roots >= 2**31 or any(n >= 2**31 for n in shape):
+            raise CudaUnavailable("Requested transform or component grid exceeds CUDA indexing capacity.")
+        if count:
+            states = np.memmap(output, dtype=np.int32, mode="r+", offset=stream.tell(),
+                               shape=(count, stride))
+            for begin in range(0, count, 8192):
+                block = states[begin:begin+8192]
+                block[:, 1] %= roots
+                block[:, 2:2+components] -= origin
+        else:
+            states = np.empty((0, stride), dtype=np.int32)
+    return degree, components, crossings, offsets, states, origin, shape, int(low), roots, int(bound, 16), int(width)
+
+
+def _lift_residues(lifted, residues, modulus, prime):
+    if lifted is None:
+        return residues.astype(np.int64, copy=False)
+    if modulus * prime > np.iinfo(np.int64).max and lifted.dtype != object:
+        lifted = lifted.astype(object)
+    # Reduce before multiplying so both intermediates fit on the int64 path.
+    delta = (residues - lifted % prime) * pow(modulus, -1, prime) % prime
+    lifted += modulus * delta
+    return lifted
 
 
 def transform_primes(roots):
@@ -250,7 +333,8 @@ def transform_primes(roots):
                 break
 
 
-def compute_generic(path, library):
+@contextmanager
+def _state_evaluator(library):
     evaluate = getattr(library, "fk_shared_states_host", None)
     shared_factors = evaluate is not None
     if not shared_factors:
@@ -262,6 +346,69 @@ def compute_generic(path, library):
             ) from exc
     evaluate.argtypes = [ctypes.c_uint] + [ctypes.c_int] * 8 + [ctypes.c_void_p] * 4
     evaluate.restype = ctypes.c_char_p
+    if hasattr(library, "fk_session_evaluate"):
+        create = library.fk_state_session_create
+        create.argtypes = []
+        create.restype = ctypes.c_void_p
+        destroy = library.fk_state_session_destroy
+        destroy.argtypes = [ctypes.c_void_p]
+        destroy.restype = None
+        run = library.fk_session_evaluate
+        run.argtypes = [ctypes.c_void_p, ctypes.c_int, *evaluate.argtypes]
+        run.restype = ctypes.c_char_p
+        session = create()
+        if not session:
+            raise CudaUnavailable("Insufficient host memory for CUDA evaluation.")
+        try:
+            yield lambda batch, *args: run(session, batch, *args), 512, session
+        finally:
+            destroy(session)
+    else:
+        yield lambda batch, *args: evaluate(*args), 512 if shared_factors else 64, None
+
+
+_RESIDUE_TILE_BYTES = 32 << 20
+
+
+def _device_residues(library, session, descriptors, sizes, rows, roots, low,
+                     components, crossings, workspace, prime, table):
+    run = library.fk_residue_batch
+    run.restype = ctypes.c_char_p
+    run.argtypes = [ctypes.c_void_p] + [ctypes.c_int] * 12 + [ctypes.c_void_p] * 4
+    batch_size = 512
+    tile_rows = max(1, _RESIDUE_TILE_BYTES // (4 * roots))
+    residues = np.empty((rows, roots), dtype=np.uint32)
+    scale = pow(roots, -1, prime)
+    for first in range(0, rows, tile_rows):
+        tile = residues[first:first+tile_rows]
+        for start in range(0, len(descriptors), batch_size):
+            batch = descriptors[start:start+batch_size]
+            error = run(session, start // batch_size, start+len(batch) == len(descriptors),
+                        prime, roots, first, len(tile), low, scale, components, crossings,
+                        workspace, len(batch), batch.ctypes.data, sizes.ctypes.data,
+                        table.ctypes.data, tile.ctypes.data)
+            if error == b"out of memory":
+                raise CudaUnavailable("Insufficient device memory for CUDA evaluation.")
+            if error:
+                raise RuntimeError("CUDA state evaluation failed: " + error.decode())
+    # Multiplication by x_0 - 1 commutes with the inverse transform.
+    raw = residues.reshape(int(sizes[0]), -1)
+    final = -raw.astype(np.int64)
+    final[1:] += raw[:-1]
+    return (final % prime).reshape(rows, roots)
+
+
+def compute_generic(path, library):
+    with tempfile.TemporaryDirectory(prefix="fk_states_") as folder:
+        plan = state_plan(path, folder)
+        try:
+            return _evaluate_plan(plan, library)
+        finally:
+            if isinstance(plan[4], np.memmap):
+                plan[4]._mmap.close()
+
+
+def _evaluate_plan(plan, library):
     (
         degree,
         components,
@@ -274,7 +421,7 @@ def compute_generic(path, library):
         roots,
         bound,
         k,
-    ) = state_plan(path)
+    ) = plan
     result = {
         "terms": [],
         "metadata": {
@@ -285,7 +432,7 @@ def compute_generic(path, library):
             "storage_type": "modular",
         },
     }
-    if not states:
+    if not len(states):
         return result
     rows = prod(shape)
     workspace = sum(shape) + k + 1
@@ -293,58 +440,71 @@ def compute_generic(path, library):
         raise CudaUnavailable(
             "Requested transform or component grid exceeds CUDA indexing capacity."
         )
-    descriptors = np.array(states, dtype=np.int32)
+    descriptors = np.asarray(states, dtype=np.int32)
     sizes = np.array([*shape, *np.cumsum([0, *shape[:-1]])], dtype=np.int32)
-    batch_size = 512 if shared_factors else 64
-    lifted = np.zeros((rows, roots), dtype=object)
+    lifted = None
     modulus = 1
-    for p, omega in transform_primes(roots):
-        powers = np.array([pow(omega, i, p) for i in range(roots)], dtype=np.int64)
-        table = powers.astype(np.uint32)
-        samples = np.zeros((rows, roots), dtype=np.int64)
-        for start in range(0, len(states), batch_size):
-            batch = descriptors[start : start + batch_size]
-            # The shared-factor helper tiles its device workspace internally.
-            bytes_per_root = 8 * rows
-            if not shared_factors:
-                bytes_per_root += 4 * len(batch) * workspace
-            tile = max(1, (32 << 20) // bytes_per_root)
-            for first in range(0, roots, tile):
-                count = min(tile, roots - first)
-                raw = np.empty((rows, count), dtype=np.int64)
-                error = evaluate(
-                    p,
-                    roots,
-                    first,
-                    count,
-                    components,
-                    crossings,
-                    rows,
-                    workspace,
-                    len(batch),
-                    batch.ctypes.data,
-                    sizes.ctypes.data,
-                    table.ctypes.data,
-                    raw.ctypes.data,
-                )
-                if error == b"out of memory":
-                    raise CudaUnavailable("Insufficient device memory for CUDA evaluation.")
-                if error:
-                    raise RuntimeError(
-                        "CUDA state evaluation failed: " + error.decode()
-                    )
-                samples[:, first : first + count] += raw % p
-                samples[:, first : first + count] %= p
-        raw = samples.reshape(shape[0], -1)
-        final = -raw
-        final[1:] += raw[:-1]
-        residues = inverse_ntt(final.reshape(rows, roots), powers, low, p)
-        lifted += modulus * (((residues - lifted) * pow(modulus, -1, p)) % p)
-        modulus *= p
-        if modulus > 2 * bound:
-            break
-    else:
-        raise CudaUnavailable("Insufficient transform primes for exact reconstruction.")
+    with _state_evaluator(library) as (evaluate, batch_size, session):
+        if session and hasattr(library, "fk_prepare_binomials"):
+            prepare = library.fk_prepare_binomials
+            prepare.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_int, ctypes.c_void_p]
+            prepare.restype = ctypes.c_char_p
+            error = prepare(session, len(descriptors), components, crossings, roots, descriptors.ctypes.data)
+            if error:
+                raise CudaUnavailable(error.decode())
+        for p, omega in transform_primes(roots):
+            powers = np.array([pow(omega, i, p) for i in range(roots)], dtype=np.int64)
+            table = powers.astype(np.uint32)
+            if session and hasattr(library, "fk_residue_batch"):
+                residues = _device_residues(library, session, descriptors, sizes, rows, roots, low,
+                                            components, crossings, workspace, p, table)
+            else:
+                samples = np.zeros((rows, roots), dtype=np.int64)
+                for start in range(0, len(states), batch_size):
+                    batch = descriptors[start : start + batch_size]
+                    # The shared-factor helper tiles its device workspace internally.
+                    bytes_per_root = 8 * rows
+                    if batch_size == 64:
+                        bytes_per_root += 4 * len(batch) * workspace
+                    tile = max(1, (32 << 20) // bytes_per_root)
+                    for first in range(0, roots, tile):
+                        count = min(tile, roots - first)
+                        raw = np.empty((rows, count), dtype=np.int64)
+                        error = evaluate(
+                            start // batch_size,
+                            p,
+                            roots,
+                            first,
+                            count,
+                            components,
+                            crossings,
+                            rows,
+                            workspace,
+                            len(batch),
+                            batch.ctypes.data,
+                            sizes.ctypes.data,
+                            table.ctypes.data,
+                            raw.ctypes.data,
+                        )
+                        if error == b"out of memory":
+                            raise CudaUnavailable("Insufficient device memory for CUDA evaluation.")
+                        if error:
+                            raise RuntimeError(
+                                "CUDA state evaluation failed: " + error.decode()
+                            )
+                        samples[:, first : first + count] += raw % p
+                        samples[:, first : first + count] %= p
+                raw = samples.reshape(shape[0], -1)
+                final = -raw
+                final[1:] += raw[:-1]
+                residues = inverse_ntt(final.reshape(rows, roots), powers, low, p)
+            lifted = _lift_residues(lifted, residues, modulus, p)
+            modulus *= p
+            if modulus > 2 * bound:
+                break
+        else:
+            raise CudaUnavailable("Insufficient transform primes for exact reconstruction.")
     lifted[lifted > modulus // 2] -= modulus
     for row, coeffs in enumerate(lifted):
         nonzero = np.flatnonzero(coeffs)

@@ -316,69 +316,37 @@ void computeXQInversePochhammer(std::vector<QPolynomialType> &polynomialTerms,
   }
 }
 
-QPolynomialType QBinomialPositive(int upperLimit, int lowerLimit) {
-  QBinomialKey key{upperLimit, lowerLimit};
-
-  // Try to read from cache first
+// Cached entries are immutable and never erased. Rehashing preserves references.
+static const QPolynomialType &positiveBinomial(int n, int k) {
+  static const QPolynomialType zero;
+  if (k < 0 || k > n)
+    return zero;
+  k = std::min(k, n - k);
+  const QBinomialKey key{n, k};
   {
     std::shared_lock<std::shared_mutex> lock(qbinomial_positive_mutex);
     auto it = qbinomial_positive_cache.find(key);
-    if (it != qbinomial_positive_cache.end()) {
+    if (it != qbinomial_positive_cache.end())
       return it->second;
-    }
   }
-
-  int n = upperLimit;
-  int k = lowerLimit;
-
-  // Zero polynomial if out of range
-  if (k < 0 || n < 0 || k > n) {
-    QPolynomialType result; // zero polynomial
-
-    // Cache the result
-    {
-      std::unique_lock<std::shared_mutex> lock(qbinomial_positive_mutex);
-      qbinomial_positive_cache.emplace(key, result);
-    }
-    return result;
-  }
-
-  auto makeConstOne = []() {
-    QPolynomialType p;
-    p.setCoefficient(0, 1); // p = 1
-    return p;
-  };
-
-  // C[i][j] = [i choose j]_q
-  std::vector<std::vector<QPolynomialType>> C(
-      n + 1, std::vector<QPolynomialType>(k + 1, QPolynomialType()));
-
-  C[0][0] = makeConstOne();
-
-  for (int i = 1; i <= n; ++i) {
-    C[i][0] = makeConstOne(); // [i choose 0]_q = 1
-
-    int jMax = std::min(i, k);
-    for (int j = 1; j <= jMax; ++j) {
-      if (j == i) {
-        C[i][j] = makeConstOne(); // [i choose i]_q = 1
-      } else {
-        // [i choose j]_q = [i-1 choose j]_q + q^(i-j) [i-1 choose j-1]_q
-        QPolynomialType shifted = multiplyByQPower(C[i - 1][j - 1], i - j);
-        C[i][j] = C[i - 1][j] + shifted;
+  std::vector<QPolynomialType> row(k + 1);
+  row[0].setCoefficient(0, 1);
+  if (k > 0) {
+    for (int i = 1; i <= n; ++i)
+      for (int j = std::min(i, k); j > 0; --j) {
+#if POLYNOMIAL_TYPE == 1 || POLYNOMIAL_TYPE == 4
+        row[j].addShifted(row[j - 1], i - j);
+#else
+        row[j] += multiplyByQPower(row[j - 1], i - j);
+#endif
       }
-    }
   }
+  std::unique_lock<std::shared_mutex> lock(qbinomial_positive_mutex);
+  return qbinomial_positive_cache.emplace(key, row[k]).first->second;
+}
 
-  QPolynomialType result = C[n][k];
-
-  // Cache the computed result
-  {
-    std::unique_lock<std::shared_mutex> lock(qbinomial_positive_mutex);
-    qbinomial_positive_cache.emplace(key, result);
-  }
-
-  return result;
+QPolynomialType QBinomialPositive(int n, int k) {
+  return positiveBinomial(n, k);
 }
 
 /*
@@ -423,7 +391,7 @@ QPolynomialType QBinomialNegative(int upperLimit, int lowerLimit) {
   return result;
 }*/
 
-QPolynomialType QBinomialNegative(int upperLimit, int lowerLimit) {
+static const QPolynomialType &negativeBinomial(int upperLimit, int lowerLimit) {
   QBinomialKey key{upperLimit, lowerLimit};
 
   // Try to read from cache first
@@ -440,26 +408,20 @@ QPolynomialType QBinomialNegative(int upperLimit, int lowerLimit) {
 
   // Handle nonsense k
   if (k < 0) {
-    QPolynomialType result; // zero polynomial
-
-    // Cache the result
-    {
-      std::unique_lock<std::shared_mutex> lock(qbinomial_negative_mutex);
-      qbinomial_negative_cache.emplace(key, result);
-    }
-    return result;
+    static const QPolynomialType zero;
+    return zero;
   }
 
   // If upperLimit >= 0, just reuse the positive version
   if (u >= 0) {
-    return QBinomialPositive(u, k);
+    return positiveBinomial(u, k);
   }
 
   // u < 0: write u = -n with n > 0
   int n = -u;
 
   // Base positive q-binomial: [n + k - 1 choose k]_q
-  QPolynomialType base = QBinomialPositive(n + k - 1, k);
+  const auto &base = positiveBinomial(n + k - 1, k);
 
   // Shift exponent so that we match computeNegativeQBinomial.
   // Desired shift: u * k - k*(k-1)/2
@@ -476,13 +438,16 @@ QPolynomialType QBinomialNegative(int upperLimit, int lowerLimit) {
     result *= minusOne;
   }
 
-  // Cache the computed result
-  {
-    std::unique_lock<std::shared_mutex> lock(qbinomial_negative_mutex);
-    qbinomial_negative_cache.emplace(key, result);
-  }
+  std::unique_lock<std::shared_mutex> lock(qbinomial_negative_mutex);
+  return qbinomial_negative_cache.emplace(key, result).first->second;
+}
 
-  return result;
+QPolynomialType QBinomialNegative(int n, int k) {
+  return negativeBinomial(n, k);
+}
+
+const QPolynomialType &cachedQBinomial(int n, int k) {
+  return n >= 0 ? positiveBinomial(n, k) : negativeBinomial(n, k);
 }
 
 QPolynomialType QBinomial(int upperLimit, int lowerLimit) {

@@ -1,6 +1,8 @@
 #include "fk/polynomial_config.hpp"
 #if POLYNOMIAL_TYPE == 1
 #include "fk/flint_factor_sweep.hpp"
+#include <fstream>
+#include <flint/fmpz.h>
 
 namespace fk {
 void FlintFactorSweep::add(const std::vector<Factor> &factors,
@@ -23,11 +25,7 @@ void FlintFactorSweep::apply(Rows &rows, const Factor &factor, int degree) {
         return;
       auto next = row.first;
       ++next[factor.component];
-      auto term = multiplyByQPower(row.second, factor.start + j);
-      if (factor.inverse)
-        rows[next] += term;
-      else
-        rows[next] -= term;
+      rows[next].addShifted(row.second, factor.start + j, !factor.inverse);
     };
     // Adding a unit vector strictly increases lexicographic order. Ascending
     // traversal propagates new terms of the geometric series; descending
@@ -43,7 +41,7 @@ void FlintFactorSweep::apply(Rows &rows, const Factor &factor, int degree) {
   }
 }
 
-void FlintFactorSweep::accumulate(FMPoly &result, int degree) {
+void FlintFactorSweep::accumulate(Rows &result, int degree) {
   for (size_t i = nodes_.size() - 1; i > 0; --i) {
     auto &node = nodes_[i];
     apply(node.rows, node.factor, degree);
@@ -54,7 +52,70 @@ void FlintFactorSweep::accumulate(FMPoly &result, int degree) {
       parent[x] += coefficient;
     node.rows.clear();
   }
-  result.addRows(nodes_.front().rows);
+  auto &rows = nodes_.front().rows;
+  result.merge(rows);
+  for (const auto &[x, coefficient] : rows)
+    result[x] += coefficient;
+}
+
+void FlintFactorSweep::writeResult(Rows &rows, int degree, int components,
+                                   const std::string &filename,
+                                   const std::vector<double> &offsets, double q_offset) {
+  // Apply (x_0 - 1) in descending order so each original row is shifted once.
+  for (auto it = rows.end(); it != rows.begin();) {
+    auto &[x, q] = *--it;
+    if (q.isZero())
+      continue;
+    if (x[0] < degree - 1) {
+      auto next = x;
+      ++next[0];
+      rows[next] += q;
+    }
+    q.negate();
+  }
+
+  std::ofstream out;
+  out.exceptions(std::ios::badbit | std::ios::failbit);
+  out.open(filename + ".json");
+  auto array = [&](const auto &values) {
+    out << '[';
+    for (size_t i = 0; i < values.size(); ++i)
+      out << (i ? "," : "") << values[i];
+    out << ']';
+  };
+  out << "{\"terms\":[";
+  bool first = true;
+  std::vector<char> decimal;
+  for (const auto &[x, q] : rows) {
+    if (q.isZero())
+      continue;
+    out << (first ? "" : ",") << "{\"x\":";
+    first = false;
+    array(x);
+    out << ",\"q_terms\":[";
+    const auto &poly = q.getFlintPoly();
+    bool first_q = true;
+    for (slong j = fmpz_poly_length(poly); j-- > 0;) {
+      const fmpz *c = fmpz_poly_get_coeff_ptr(poly, j);
+      if (fmpz_is_zero(c))
+        continue;
+      decimal.resize(fmpz_sizeinbase(c, 10) + 2);
+      fmpz_get_str(decimal.data(), 10, c);
+      out << (first_q ? "" : ",") << "{\"q\":" << q.getPowerOffset() + j
+          << ",\"c\":\"" << decimal.data() << "\"}";
+      first_q = false;
+    }
+    out << "]}";
+  }
+  out << "],\"metadata\":{\"num_x_variables\":" << components << ",\"max_x_degrees\":";
+  array(std::vector<int>(components, degree - 1));
+  if (!offsets.empty()) {
+    out << ",\"overall_x_powers\":";
+    array(offsets);
+    out << ",\"overall_q_power\":" << q_offset;
+  }
+  out << ",\"storage_type\":\"flint\"}}";
+  out.close();
 }
 } // namespace fk
 #endif

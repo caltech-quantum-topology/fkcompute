@@ -3,6 +3,7 @@
 #include "fk/polynomial_config.hpp"
 #include <array>
 #include <list>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -66,6 +67,7 @@ private:
  * Handles the core mathematical computation logic
  */
 class FlintFactorSweep;
+class CudaStateSpool;
 
 class FKComputationEngine {
 public:
@@ -76,7 +78,7 @@ public:
    * into this engine's running result.
    * @param angles Input angle vector
    */
-  void computeForAngles(const std::vector<int> &angles, std::ostream *states = nullptr);
+  void computeForAngles(const std::vector<int> &angles, std::ostream *states = nullptr, bool binary_states = false);
 
 #if POLYNOMIAL_TYPE == 1
   void computeBatch(const std::vector<std::vector<int>> &points, size_t begin, size_t end);
@@ -85,8 +87,10 @@ public:
   /**
    * Get the current accumulated result
    */
-  const PolynomialType &getResult() const { return result_; }
-  PolynomialType &getResult() { return result_; }
+  const PolynomialType &getResult() const;
+  PolynomialType &getResult() {
+    return const_cast<PolynomialType &>(static_cast<const FKComputationEngine &>(*this).getResult());
+  }
 
   const std::vector<double> &getXFractionalPowers() const {
     return x_fractional_powers_;
@@ -100,9 +104,14 @@ public:
   void reset();
 
 private:
-  void processAngles(const std::vector<int> &angles, std::ostream *states, FlintFactorSweep *sweep);
+  friend class FKComputation;
+  void processAngles(const std::vector<int> &angles, std::ostream *states, FlintFactorSweep *sweep, bool binary_states = false, CudaStateSpool *spool = nullptr);
   const FKConfiguration &config_;
-  PolynomialType result_;
+  mutable PolynomialType result_;
+#if POLYNOMIAL_TYPE == 1
+  void accumulateBatch(const std::vector<std::vector<int>> &points, size_t begin, size_t end);
+  mutable std::map<std::vector<int>, QPolynomial> pending_rows_;
+#endif
   std::vector<double> x_fractional_powers_;
   double q_fractional_power_ = 0.0;
   bool q_fractional_power_set_ = false;
@@ -200,7 +209,7 @@ public:
    */
   void compute(const std::string &input_filename,
                const std::string &output_filename,
-               int num_threads = 1, bool export_states = false);
+               int num_threads = 1, bool export_states = false, bool binary_states = false);
 
   /**
    * Run computation with custom configuration
@@ -210,7 +219,10 @@ public:
    */
   void compute(const FKConfiguration &config,
                const std::string &output_filename,
-               int num_threads = 1, bool export_states = false);
+               int num_threads = 1, bool export_states = false, bool binary_states = false);
+
+  void exportCudaPlan(const std::string &input_filename, const std::string &output_filename,
+                      int num_threads = 1);
 
   /**
    * Get the last computed result
@@ -247,6 +259,9 @@ public:
   };
 
 private:
+  void computeImpl(const FKConfiguration &config, const std::string &output_filename,
+                   int num_threads, bool export_states, bool binary_states, bool normalized);
+
   FKConfiguration config_;
   std::vector<std::unique_ptr<FKComputationEngine>> engines_;
   FKInputParser parser_;
@@ -254,7 +269,8 @@ private:
 
   void initializeEngine(int num_threads);
 #if POLYNOMIAL_TYPE == 1
-  std::vector<std::vector<int>> enumerateFlintPoints(const ValidatedCriteria &validated);
+  void enumerateFlintPoints(const ValidatedCriteria &validated,
+                            const std::function<void(const std::vector<int> &)> &emit);
 #endif
 
   struct VariableAssignmentState {

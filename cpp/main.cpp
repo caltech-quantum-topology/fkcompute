@@ -10,6 +10,7 @@ void printUsage(const char* program_name) {
     std::cout << "  output_file  Output JSON filename (without .json extension)\n";
     std::cout << "\nOptions:\n";
     std::cout << "  --threads N  Number of computation engines/threads to use (default: 1)\n";
+    std::cout << "  --export-states-binary  Write packed state descriptors for CUDA evaluation\n";
     std::cout << "  --export-states  Write lattice-state factors to the output path for CUDA evaluation\n";
     std::cout << "  --verbose    Show detailed configuration information\n";
     std::cout << "  --help       Show this help message\n";
@@ -101,12 +102,16 @@ int main(int argc, char* argv[]) {
     std::string input_file = argv[1];
     std::string output_file = argv[2];
     bool export_states = false;
+    bool binary_states = false;
+    bool normalized = false;
     bool verbose = false;
     int num_threads = 1;
 
     for (int i = 3; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--export-states") {
+        if (arg == "--export-states" || arg == "--export-states-binary" || arg == "--export-cuda-plan") {
+            normalized = arg == "--export-cuda-plan";
+            binary_states = normalized || arg == "--export-states-binary";
             export_states = true;
         } else if (arg == "--verbose") {
             verbose = true;
@@ -152,7 +157,11 @@ int main(int argc, char* argv[]) {
         // Perform computation
         std::cout << "Starting FK computation...\n";
 
-        computation.compute(input_file, output_file, num_threads, export_states);
+        if (normalized) {
+            computation.exportCudaPlan(input_file, output_file, num_threads);
+        } else {
+            computation.compute(input_file, output_file, num_threads, export_states, binary_states);
+        }
 
 
         auto end_time = std::chrono::high_resolution_clock::now();

@@ -42,6 +42,7 @@ void computeXQInversePochhammer(std::vector<QPolynomialType> &polynomialTerms,
 
 QPolynomialType QBinomialPositive(int upperLimit, int lowerLimit);
 QPolynomialType QBinomialNegative(int upperLimit, int lowerLimit);
+const QPolynomialType &cachedQBinomial(int upper, int lower);
 QPolynomialType QBinomial(int upperLimit, int lowerLimit);
 
 PolynomialType qpochhammer_xq_q(int n, int qpow);
