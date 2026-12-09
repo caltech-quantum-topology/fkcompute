@@ -65,6 +65,8 @@ private:
  * FK computation engine
  * Handles the core mathematical computation logic
  */
+class FlintFactorSweep;
+
 class FKComputationEngine {
 public:
   explicit FKComputationEngine(const FKConfiguration &config);
@@ -75,6 +77,10 @@ public:
    * @param angles Input angle vector
    */
   void computeForAngles(const std::vector<int> &angles, std::ostream *states = nullptr);
+
+#if POLYNOMIAL_TYPE == 1
+  void computeBatch(const std::vector<std::vector<int>> &points, size_t begin, size_t end);
+#endif
 
   /**
    * Get the current accumulated result
@@ -94,6 +100,7 @@ public:
   void reset();
 
 private:
+  void processAngles(const std::vector<int> &angles, std::ostream *states, FlintFactorSweep *sweep);
   const FKConfiguration &config_;
   PolynomialType result_;
   std::vector<double> x_fractional_powers_;
@@ -246,6 +253,9 @@ private:
   FKResultWriter writer_;
 
   void initializeEngine(int num_threads);
+#if POLYNOMIAL_TYPE == 1
+  std::vector<std::vector<int>> enumerateFlintPoints(const ValidatedCriteria &validated);
+#endif
 
   struct VariableAssignmentState {
     std::shared_ptr<const std::vector<std::vector<double>>> new_criteria;

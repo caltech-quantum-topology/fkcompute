@@ -442,6 +442,38 @@ void FMPoly::addQPolynomial(const std::vector<int> &xPowers,
   fmpz_clear(current);
 }
 
+// Assemble one batch in bulk. Distinct x rows and distinct q exponents
+// within each row give unique terms, so sorting restores canonical form.
+void FMPoly::addRows(const std::map<std::vector<int>, QPolynomial> &rows) {
+  FMPoly batch(numXVariables, 0);
+  for (const auto &[x, q] : rows) {
+    if (x.size() != static_cast<size_t>(numXVariables))
+      throw std::invalid_argument("Incompatible x row");
+    if (q.isZero())
+      continue;
+    batch.allGroundPowers[0] =
+        std::min(batch.allGroundPowers[0], q.getPowerOffset());
+    for (int i = 0; i < numXVariables; ++i)
+      batch.allGroundPowers[i + 1] =
+          std::min(batch.allGroundPowers[i + 1], x[i]);
+  }
+  std::vector<ulong> exponent(numXVariables + 1);
+  for (const auto &[x, q] : rows) {
+    if (q.isZero())
+      continue;
+    // The coefficient array can start with zeros after cancellation.
+    batch.storedExponents(q.getPowerOffset(), x, exponent.data());
+    const auto &coeffs = q.getFlintPoly();
+    for (slong j = 0; j < fmpz_poly_length(coeffs); ++j, ++exponent[0]) {
+      const fmpz *c = fmpz_poly_get_coeff_ptr(coeffs, j);
+      if (!fmpz_is_zero(c))
+        fmpz_mpoly_push_term_fmpz_ui(batch.poly, c, exponent.data(), ctx);
+    }
+  }
+  fmpz_mpoly_sort_terms(batch.poly, ctx);
+  *this += batch;
+}
+
 FMPoly FMPoly::truncate(const std::vector<int> &maxXdegrees) const {
   if (maxXdegrees.size() != static_cast<size_t>(numXVariables)) {
     throw std::invalid_argument(

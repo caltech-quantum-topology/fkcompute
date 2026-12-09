@@ -168,6 +168,7 @@ public:
   /**
    * Get access to the underlying FLINT polynomial (for advanced operations)
    */
+  int getPowerOffset() const { return minPower; }
   const fmpz_poly_t &getFlintPoly() const { return poly; }
 
   /**

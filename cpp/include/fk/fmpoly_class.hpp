@@ -3,6 +3,7 @@
 #include "fk/polynomial_base.hpp"
 #include "fk/qpolynomial.hpp"
 #include <flint/fmpz_mpoly.h>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,8 @@ private:
   void checkCompatibility(const FMPoly &other) const;
 
 public:
+  void addRows(const std::map<std::vector<int>, QPolynomial> &rows);
+
   using Term = std::pair<std::vector<int>, QPolynomial>;
   std::vector<Term> getCoefficients() const override;
   std::vector<Term> getCoefficientMap() const { return getCoefficients(); }

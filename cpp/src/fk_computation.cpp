@@ -1,4 +1,7 @@
 #include "fk/fk_computation.hpp"
+#if POLYNOMIAL_TYPE == 1
+#include "fk/flint_factor_sweep.hpp"
+#endif
 #include "fk/linalg.hpp"
 #include "fk/qalg_links.hpp"
 #include "fk/string_to_int.hpp"
@@ -10,6 +13,8 @@
 #include <iostream>
 #include <iterator>
 #include <list>
+#include <cstdint>
+#include <limits>
 #include <mutex>
 #include <set>
 #include <shared_mutex>
@@ -226,6 +231,21 @@ FKComputationEngine::FKComputationEngine(const FKConfiguration &config)
 
 
 void FKComputationEngine::computeForAngles(const std::vector<int> &angles, std::ostream *states) {
+  processAngles(angles, states, nullptr);
+}
+
+#if POLYNOMIAL_TYPE == 1
+void FKComputationEngine::computeBatch(const std::vector<std::vector<int>> &points,
+                                       size_t begin, size_t end) {
+  FlintFactorSweep sweep;
+  for (size_t i = begin; i < end; ++i)
+    processAngles(points[i], nullptr, &sweep);
+  sweep.accumulate(result_, config_.degree);
+}
+#endif
+
+void FKComputationEngine::processAngles(const std::vector<int> &angles, std::ostream *states,
+                                        FlintFactorSweep *sweep) {
   computeNumericalAssignments(angles);
   //
   // Calculate power accumulators
@@ -315,12 +335,10 @@ void FKComputationEngine::computeForAngles(const std::vector<int> &angles, std::
   int q_power_accumulator =
       static_cast<int>(std::floor(q_power_accumulator_double));
   std::vector<int> x_power_accumulator(config_.components);
-  std::vector<int> max_x_degrees(config_.components);
 
   for (int n = 0; n < config_.components; n++) {
     x_power_accumulator[n] =
         static_cast<int>(std::floor(x_power_accumulator_double[n]));
-    max_x_degrees[n] = config_.degree - x_power_accumulator[n];
   }
 
   if (states) {
@@ -335,10 +353,37 @@ void FKComputationEngine::computeForAngles(const std::vector<int> &angles, std::
     return;
   }
 
+#if POLYNOMIAL_TYPE == 1
+  if (sweep) {
+    // Every remaining factor has nonnegative x powers in its own component.
+    if (std::any_of(x_power_accumulator.begin(), x_power_accumulator.end(),
+                    [&](int x) { return x >= config_.degree; }))
+      return;
+
+    QPolynomial coefficient({initial_coefficient}, q_power_accumulator);
+    std::vector<FlintFactorSweep::Factor> factors;
+    for (int i = 0; i < config_.crossings; ++i) {
+      const auto f = crossing(i);
+      if (!f.inverse && f.length < 0)
+        return;
+      if (f.lower != 0) {
+        coefficient *= QBinomial(f.upper, f.lower);
+        if (coefficient.isZero())
+          return;
+      }
+      if (f.length > 0 && x_power_accumulator[f.component] < config_.degree - 1)
+        factors.push_back({f.component, f.start, f.length, f.inverse});
+    }
+    sweep->add(factors, x_power_accumulator, coefficient);
+    return;
+  }
+#endif
   // Accumulate result
   PolynomialType poly(config_.components, 0);
   poly.setCoefficient(q_power_accumulator, x_power_accumulator,
                       initial_coefficient);
+  auto max_x_degrees = x_power_accumulator;
+  for (int &power : max_x_degrees) power = config_.degree - power;
   poly *= *crossingFactor(max_x_degrees);
   result_ += poly;
 }
@@ -501,16 +546,19 @@ void FKComputation::compute(const FKConfiguration &config,
     throw std::runtime_error("No valid criteria found");
   }
 
-  // Assign variables to get list of variable assignments
-  std::vector<AssignmentResult> assignments = assignVariables(valid_criteria);
-  std::cout << assignments.size() << " assignments found" << std::endl;
-
   std::vector<std::vector<int>> all_points;
-  for (size_t assign_idx = 0; assign_idx < assignments.size(); ++assign_idx) {
-    auto points = enumeratePoints(assignments[assign_idx]);
-    all_points.insert(all_points.end(), std::make_move_iterator(points.begin()),
-                      std::make_move_iterator(points.end()));
+#if POLYNOMIAL_TYPE == 1
+  all_points = enumerateFlintPoints(valid_criteria);
+#else
+  {
+    const auto assignments = assignVariables(valid_criteria);
+    for (const auto &assignment : assignments) {
+      auto points = enumeratePoints(assignment);
+      all_points.insert(all_points.end(), std::make_move_iterator(points.begin()),
+                        std::make_move_iterator(points.end()));
+    }
   }
+#endif
   std::cout << "Total points: " << all_points.size() << std::endl;
 
   if (export_states) {
@@ -525,17 +573,27 @@ void FKComputation::compute(const FKConfiguration &config,
     return;
   }
 
-#ifdef _OPENMP
-  omp_set_num_threads(static_cast<int>(engines_.size()));
-#pragma omp parallel for schedule(dynamic)
+#if POLYNOMIAL_TYPE == 1
+  // Bound live partial sums per worker while retaining enough batches to
+  // distribute small inputs across the requested threads.
+  const size_t batch_size = std::max<size_t>(1, std::min<size_t>(64, all_points.size() / num_threads));
+#else
+  const size_t batch_size = 1;
 #endif
-  for (size_t i = 0; i < all_points.size(); ++i) {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(num_threads)
+#endif
+  for (size_t begin = 0; begin < all_points.size(); begin += batch_size) {
 #ifdef _OPENMP
     int thread_id = omp_get_thread_num();
 #else
     int thread_id = 0;
 #endif
-    engines_[thread_id]->computeForAngles(all_points[i]);
+#if POLYNOMIAL_TYPE == 1
+    engines_[thread_id]->computeBatch(all_points, begin, std::min(begin + batch_size, all_points.size()));
+#else
+    engines_[thread_id]->computeForAngles(all_points[begin]);
+#endif
   }
   // Combine results and perform final computations
   PolynomialType result(config_.components, 0);
@@ -769,6 +827,96 @@ std::vector<std::vector<int>> FKComputation::enumeratePointsFromValue(
 
 
 
+#if POLYNOMIAL_TYPE == 1
+std::vector<std::vector<int>>
+FKComputation::enumerateFlintPoints(const ValidatedCriteria &validated) {
+  // Keep the established variable order and its finite bounds. Additionally
+  // project every leaf inequality onto each prefix: once all later positive
+  // coefficients have been assigned, setting the remaining variables to zero
+  // gives an upper bound on the row for *every* possible completion.
+  std::vector<int> order;
+  for (const auto &bound : validated.first_bounds)
+    order.push_back(bound[0] - 1);
+  for (const auto &bound : validated.additional_bounds)
+    order.push_back(bound[0]);
+
+  struct Projection {
+    int constant;
+    int slope;
+    std::vector<std::pair<int, int>> prefix;
+  };
+  std::vector<std::vector<Projection>> checks(order.size());
+  auto project = [&](const std::vector<double> &row) {
+    // Match the serialized integer lattice predicate in satisfiesConstraints,
+    // including its conversion of fractional entries on derived criteria.
+    int last_positive = -1;
+    for (size_t i = 0; i < order.size(); ++i)
+      if (static_cast<int>(row[order[i] + 1]) > 0)
+        last_positive = static_cast<int>(i);
+    std::vector<std::pair<int, int>> prefix;
+    for (size_t i = 0; i < order.size(); ++i) {
+      int slope = static_cast<int>(row[order[i] + 1]);
+      if (static_cast<int>(i) >= last_positive && (slope != 0 || i == 0))
+        checks[i].push_back({static_cast<int>(row[0]), slope, prefix});
+      if (slope)
+        prefix.emplace_back(order[i], slope);
+    }
+  };
+  for (const auto &row : validated.criteria)
+    project(row);
+  for (const auto &row : config_.inequalities)
+    project(row);
+  if (config_.criteria != validated.criteria)
+    for (const auto &row : config_.criteria)
+      project(row);
+
+  const auto first = convertBoundsToVector(validated.first_bounds);
+  auto budgets = validated.degrees;
+  auto point = validated.initial_point;
+  std::vector<std::vector<int>> points;
+  auto visit = [&](auto &self, size_t depth) -> void {
+    if (depth == order.size()) {
+      points.push_back(point);
+      return;
+    }
+    int64_t lower = 0;
+    int64_t upper = std::numeric_limits<int64_t>::max();
+    if (depth < first.size())
+      upper = calculateMaxValue(validated.criteria, budgets, first[depth]);
+    for (const auto &row : checks[depth]) {
+      int64_t available = row.constant;
+      for (auto [variable, coeff] : row.prefix)
+        available += int64_t(point[variable]) * coeff;
+      if (row.slope < 0) {
+        if (available < 0)
+          return;
+        upper = std::min(upper, available / -int64_t(row.slope));
+      } else if (available < 0) {
+        if (row.slope == 0)
+          return;
+        lower = std::max(lower, (-available + row.slope - 1) / row.slope);
+      }
+    }
+    if (upper == std::numeric_limits<int64_t>::max())
+      throw std::runtime_error("Missing finite lattice bound");
+    for (int64_t value = lower; value <= upper; ++value) {
+      point[order[depth]] = static_cast<int>(value);
+      if (depth < first.size()) {
+        const auto [column, row] = first[depth];
+        const double saved = budgets[row];
+        budgets[row] = saved + value * validated.criteria[row][column];
+        self(self, depth + 1);
+        budgets[row] = saved;
+      } else {
+        self(self, depth + 1);
+      }
+    }
+  };
+  visit(visit, 0);
+  return points;
+}
+#endif
+
 std::vector<FKComputation::AssignmentResult>
 FKComputation::assignVariables(const ValidatedCriteria &valid_criteria) {
 
@@ -814,8 +962,6 @@ FKComputation::assignVariables(const ValidatedCriteria &valid_criteria) {
 
   return assignments;
 }
-
-
 
 FKComputation::AssignmentResult
 FKComputation::createSingleAssignment(const ValidatedCriteria &valid_criteria) {

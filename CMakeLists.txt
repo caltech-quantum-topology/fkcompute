@@ -23,6 +23,7 @@ endif()
 set(FK_MAIN_SOURCES
   "cpp/main.cpp"
   "cpp/src/fk_computation.cpp"
+  "cpp/src/flint_factor_sweep.cpp"
   "cpp/src/multivariable_polynomial.cpp"
   "cpp/src/fmpoly.cpp"
   "cpp/src/qpolynomial.cpp"
