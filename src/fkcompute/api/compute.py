@@ -107,6 +107,9 @@ def fk(
         Name for saved files when save_data is enabled
     weight
         Optional weight parameter for stratified calculation
+    backend
+        Defaults to "auto" (try CUDA, then CPU if unavailable). An explicit
+        backend overrides the setting in a configuration file.
     **kwargs
         Additional parameters (verbose, max_workers, save_data, ...).
 
@@ -155,7 +158,9 @@ def fk(
     params['weight'] = weight
     params.update(kwargs)
 
-    return _fk_compute(braid, degree, backend="cpu" if backend is None else backend, **params)
+    if backend is not None:
+        params["backend"] = backend
+    return _fk_compute(braid, degree, **params)
 
 
 def _fk_compute(
@@ -178,7 +183,7 @@ def _fk_compute(
     partial_signs: Optional[List[int]] = None,
     weight: Optional[int] = None,
     _progress_callback: Optional[Any] = None,
-    backend: str = "cpu",
+    backend: str = "auto",
 ) -> Dict[str, Any]:
     """
     Internal FK computation function.

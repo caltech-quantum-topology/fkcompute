@@ -251,12 +251,15 @@ def transform_primes(roots):
 
 
 def compute_generic(path, library):
-    try:
-        evaluate = library.fk_states_host
-    except AttributeError as exc:
-        raise CudaUnavailable(
-            "Install the matching CUDA helper with generic state support."
-        ) from exc
+    evaluate = getattr(library, "fk_shared_states_host", None)
+    shared_factors = evaluate is not None
+    if not shared_factors:
+        try:
+            evaluate = library.fk_states_host
+        except AttributeError as exc:
+            raise CudaUnavailable(
+                "Install the matching CUDA helper with generic state support."
+            ) from exc
     evaluate.argtypes = [ctypes.c_uint] + [ctypes.c_int] * 8 + [ctypes.c_void_p] * 4
     evaluate.restype = ctypes.c_char_p
     (
@@ -292,16 +295,20 @@ def compute_generic(path, library):
         )
     descriptors = np.array(states, dtype=np.int32)
     sizes = np.array([*shape, *np.cumsum([0, *shape[:-1]])], dtype=np.int32)
+    batch_size = 512 if shared_factors else 64
     lifted = np.zeros((rows, roots), dtype=object)
     modulus = 1
     for p, omega in transform_primes(roots):
         powers = np.array([pow(omega, i, p) for i in range(roots)], dtype=np.int64)
         table = powers.astype(np.uint32)
         samples = np.zeros((rows, roots), dtype=np.int64)
-        for start in range(0, len(states), 64):
-            batch = descriptors[start : start + 64]
-            # Limit temporary device workspace per launch, including output.
-            tile = max(1, (32 << 20) // (8 * rows + 4 * len(batch) * workspace))
+        for start in range(0, len(states), batch_size):
+            batch = descriptors[start : start + batch_size]
+            # The shared-factor helper tiles its device workspace internally.
+            bytes_per_root = 8 * rows
+            if not shared_factors:
+                bytes_per_root += 4 * len(batch) * workspace
+            tile = max(1, (32 << 20) // bytes_per_root)
             for first in range(0, roots, tile):
                 count = min(tile, roots - first)
                 raw = np.empty((rows, count), dtype=np.int64)

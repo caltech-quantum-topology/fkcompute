@@ -1,4 +1,6 @@
 // One lane per (angle assignment, root). Adjacent lanes read adjacent roots.
+#include "factor_plan.hpp"
+#include <limits>
 #include <initializer_list>
 #include <cuda_runtime.h>
 #include <cstdint>
@@ -85,102 +87,197 @@ extern "C" const char *fk_evaluate_host(unsigned prime, int degree, int roots, i
     return nullptr;
 }
 
-// Each lane evaluates a state at one root. The component vectors and the
-// Gaussian-binomial work array are disjoint for every lane.
-__global__ void evaluate_states(unsigned p, unsigned mask, int first, int count,
+// Coalesced scratch: adjacent lanes work on consecutive roots of unity.
+// A series is multiplied by (1 - x*q^start) or its formal inverse in place.
+__device__ void apply_factor(unsigned *series, int stride, int low, int cap,
+                             int length, int start, bool inverse, unsigned p,
+                             unsigned root, unsigned mask,
+                             const unsigned *powers) {
+  for (int j = 0; j < length; ++j) {
+    unsigned a = powers[(root * (unsigned(start) + j)) & mask];
+    if (!inverse)
+      a = p - a;
+    for (int step = 0; step < cap - low; ++step) {
+      int x = inverse ? low + 1 + step : cap - step;
+      size_t i = size_t(x) * stride;
+      series[i] = (series[i] + uint64_t(a) * series[i - stride]) % p;
+    }
+  }
+}
+
+// One lane sums a group at one root. The non-pivot component products
+// factor out of the sum; the pivot needs just one x-series per live trie depth.
+__global__ void evaluate_groups(unsigned p, int mask, int first, int count,
                                 int components, int crossings, int rows,
-                                int workspace, const int *states,
+                                int workspace, int pivot, const int *states,
+                                const fk::FactorGroup *groups,
+                                const fk::FactorInstruction *instructions,
                                 const int *shape, const unsigned *powers,
                                 unsigned *scratch, unsigned long long *sum) {
   int lane = blockIdx.x * blockDim.x + threadIdx.x;
   if (lane >= count)
     return;
   unsigned root = first + lane;
-  const int *state =
-      states + size_t(blockIdx.y) * (2 + components + 6 * crossings);
-  const int *shift = state + 2;
-  const int *factors = shift + components;
-  unsigned *vectors = scratch + (size_t(blockIdx.y) * count + lane) * workspace;
-  unsigned scalar = powers[(root * state[1]) & mask];
-  if (state[0] < 0)
-    scalar = p - scalar;
-  int end = 0;
-  for (int c = 0; c < components; ++c) {
-    vectors[end] = 1;
-    for (int j = 1; j < shape[c]; ++j)
-      vectors[end + j] = 0;
-    end += shape[c];
-  }
-  unsigned *bin = vectors + end;
+  const auto &group = groups[blockIdx.y];
+  size_t state_width = 2 + components + size_t(6) * crossings;
+  const int *example = states + state_width * group.representative;
+  int width = shape[pivot];
+  const int *offset = shape + components;
+  int total = offset[components - 1] + shape[components - 1];
+  unsigned *base = scratch + size_t(blockIdx.y) * workspace * count + lane;
+  for (int i = 0; i < workspace; ++i)
+    base[size_t(i) * count] = 0;
+  for (int c = 0; c < components; ++c)
+    if (c != pivot)
+      base[size_t(offset[c]) * count] = 1;
   for (int f = 0; f < crossings; ++f) {
-    const int *v = factors + 6 * f;
-    int c = v[0], n = v[1], k = v[2], length = v[3], start = v[4];
-    if (k > 0) {
-      bin[0] = 1;
-      for (int j = 1; j <= k; ++j)
-        bin[j] = 0;
-      for (int i = 1; i <= n; ++i)
-        for (int j = min(i, k); j > 0; --j)
-          bin[j] = (bin[j] +
-                    uint64_t(powers[(root * (i - j)) & mask]) * bin[j - 1]) %
-                   p;
-      scalar = uint64_t(scalar) * bin[k] % p;
-    }
-    unsigned *poly = vectors + shape[components + c];
-    int cap = shape[c] - 1 - shift[c];
-    for (int j = 0; j < length; ++j) {
-      unsigned a = powers[(root * (unsigned(start) + j)) & mask];
-      if (v[5]) {
-        for (int x = 1; x <= cap; ++x)
-          poly[x] = (poly[x] + uint64_t(a) * poly[x - 1]) % p;
-      } else {
-        for (int x = cap; x > 0; --x)
-          poly[x] = (poly[x] + uint64_t(p - a) * poly[x - 1]) % p;
+    const int *v = example + 2 + components + 6 * f;
+    int c = v[0];
+    if (c != pivot)
+      apply_factor(base + size_t(offset[c]) * count, count, 0,
+                   shape[c] - 1 - example[2 + c], v[3], v[4], v[5], p, root,
+                   mask, powers);
+  }
+
+  for (int op = group.begin; op < group.end; ++op) {
+    const auto &ins = instructions[op];
+    int depth = ins.depth, length = ins.length, low = ins.low;
+    int slot = depth ? total + (depth - 1) * width : offset[pivot];
+    unsigned *series = base + size_t(slot) * count;
+    if (length == 0) {
+      const int *state = states + state_width * ins.start_or_state;
+      unsigned scalar = powers[(root * state[1]) & mask];
+      if (state[0] < 0)
+        scalar = p - scalar;
+      for (int f = 0; f < crossings; ++f) {
+        const int *v = state + 2 + components + 6 * f;
+        int n = v[1], k = v[2];
+        if (!k)
+          continue;
+        // The final k+1 scratch slots are disjoint from every live series.
+        unsigned *bin = base + size_t(workspace - k - 1) * count;
+        bin[0] = 1;
+        for (int j = 1; j <= k; ++j)
+          bin[size_t(j) * count] = 0;
+        for (int i = 1; i <= n; ++i) {
+          for (int j = min(k, i); j > 0; --j) {
+            size_t z = size_t(j) * count;
+            bin[z] = (bin[z] + uint64_t(powers[(root * (i - j)) & mask]) *
+                                   bin[z - count]) %
+                     p;
+          }
+        }
+        scalar = uint64_t(scalar) * bin[size_t(k) * count] % p;
+      }
+      unsigned &value = series[size_t(low) * count];
+      value += scalar;
+      if (value >= p)
+        value -= p;
+    } else {
+      apply_factor(series, count, low, width - 1, length, ins.start_or_state,
+                   ins.inverse, p, root, mask, powers);
+      int parent = depth == 1 ? offset[pivot] : slot - width;
+      for (int x = low; x < width; ++x) {
+        unsigned &value = base[size_t(parent + x) * count];
+        unsigned &child = series[size_t(x) * count];
+        value += child;
+        if (value >= p)
+          value -= p;
+        child = 0;
       }
     }
   }
+
   for (int row = 0; row < rows; ++row) {
-    unsigned value = scalar;
+    unsigned value = 1;
     int index = row;
     for (int c = components - 1; c >= 0 && value; --c) {
-      int x = index % shape[c] - shift[c];
+      int x = index % shape[c] - (c == pivot ? 0 : example[2 + c]);
       index /= shape[c];
       value =
-          x < 0 ? 0 : uint64_t(value) * vectors[shape[components + c] + x] % p;
+          x < 0 ? 0 : uint64_t(value) * base[size_t(offset[c] + x) * count] % p;
     }
     if (value)
       atomicAdd(sum + size_t(row) * count + lane, (unsigned long long)value);
   }
 }
 
-extern "C" const char *fk_states_host(unsigned prime, int roots, int first,
-                                      int count, int components, int crossings,
-                                      int rows, int workspace, int batch,
-                                      const int *states, const int *shape,
-                                      const unsigned *powers,
-                                      unsigned long long *sum) {
-  DeviceBuffer<int> descriptors, sizes;
-  DeviceBuffer<unsigned> table, scratch;
-  DeviceBuffer<unsigned long long> result;
-  size_t bytes = size_t(batch) * (2 + components + 6 * crossings) * sizeof(int);
-  size_t output = size_t(rows) * count * sizeof(*sum);
-  CHECK_CUDA(cudaMalloc(&descriptors.ptr, bytes));
-  CHECK_CUDA(
-      cudaMemcpy(descriptors.ptr, states, bytes, cudaMemcpyHostToDevice));
-  CHECK_CUDA(cudaMalloc(&sizes.ptr, 2 * components * sizeof(int)));
-  CHECK_CUDA(cudaMemcpy(sizes.ptr, shape, 2 * components * sizeof(int),
-                        cudaMemcpyHostToDevice));
-  CHECK_CUDA(cudaMalloc(&table.ptr, roots * sizeof(unsigned)));
-  CHECK_CUDA(cudaMemcpy(table.ptr, powers, roots * sizeof(unsigned),
-                        cudaMemcpyHostToDevice));
-  CHECK_CUDA(cudaMalloc(&scratch.ptr,
-                        size_t(batch) * count * workspace * sizeof(unsigned)));
-  CHECK_CUDA(cudaMalloc(&result.ptr, output));
-  CHECK_CUDA(cudaMemset(result.ptr, 0, output));
-  evaluate_states<<<dim3((count + 63) / 64, batch), 64>>>(
-      prime, roots - 1, first, count, components, crossings, rows, workspace,
-      descriptors.ptr, sizes.ptr, table.ptr, scratch.ptr, result.ptr);
-  CHECK_CUDA(cudaGetLastError());
-  CHECK_CUDA(cudaMemcpy(sum, result.ptr, output, cudaMemcpyDeviceToHost));
-  return nullptr;
+// Evaluate a bounded batch across a root range. Upload its plan once and reuse
+// scratch between tiles. Return exact residues after the host sums the batches.
+extern "C" const char *
+fk_shared_states_host(unsigned prime, int roots, int first_root, int root_count,
+                      int components, int crossings, int rows,
+                      int base_workspace, int states, const int *host_states,
+                      const int *host_shape, const unsigned *host_powers,
+                      unsigned long long *host_sum) {
+  try {
+    auto plan = fk::select_factor_plan(host_states, states, components, crossings, host_shape, rows);
+    int pivot = plan.pivot;
+    size_t slots = base_workspace + size_t(plan.max_depth) * host_shape[pivot];
+    if (slots > std::numeric_limits<int>::max())
+      return "factor workspace exceeds indexing capacity";
+    int workspace = static_cast<int>(slots);
+    const size_t budget = 32u << 20;
+    int group_tile =
+        std::min(plan.groups.size(), std::max(size_t(1), budget / (4 * slots)));
+    size_t bytes_per_root =
+        sizeof(*host_sum) * rows + sizeof(unsigned) * slots * group_tile;
+    int root_tile = std::min(size_t(root_count),
+                             std::max(size_t(1), budget / bytes_per_root));
+    DeviceBuffer<int> descriptors, shape;
+    DeviceBuffer<fk::FactorGroup> groups;
+    DeviceBuffer<fk::FactorInstruction> instructions;
+    DeviceBuffer<unsigned> powers, scratch;
+    DeviceBuffer<unsigned long long> sums;
+    auto upload = [](auto &buffer, auto data, size_t length) -> cudaError_t {
+      size_t bytes = length * sizeof(*data);
+      cudaError_t status = cudaMalloc(&buffer.ptr, bytes);
+      if (status != cudaSuccess)
+        return status;
+      return cudaMemcpy(buffer.ptr, data, bytes, cudaMemcpyHostToDevice);
+    };
+    CHECK_CUDA(
+        upload(descriptors, host_states,
+               size_t(states) * (2 + components + size_t(6) * crossings)));
+    CHECK_CUDA(upload(groups, plan.groups.data(), plan.groups.size()));
+    CHECK_CUDA(upload(instructions, plan.instructions.data(),
+                      plan.instructions.size()));
+    CHECK_CUDA(upload(shape, host_shape, size_t(components) * 2));
+    CHECK_CUDA(upload(powers, host_powers, roots));
+    CHECK_CUDA(cudaMalloc(&scratch.ptr, size_t(group_tile) * root_tile * slots *
+                                            sizeof(unsigned)));
+    CHECK_CUDA(
+        cudaMalloc(&sums.ptr, size_t(rows) * root_tile * sizeof(*host_sum)));
+    for (int done = 0; done < root_count;) {
+      int count = std::min(root_tile, root_count - done);
+      size_t pitch = size_t(count) * sizeof(*host_sum);
+      CHECK_CUDA(cudaMemset(sums.ptr, 0, size_t(rows) * pitch));
+      for (int begin = 0; begin < static_cast<int>(plan.groups.size());
+           begin += group_tile) {
+        int batch =
+            std::min(group_tile, static_cast<int>(plan.groups.size()) - begin);
+        evaluate_groups<<<dim3((count - 1) / 64 + 1, batch), 64>>>(
+            prime, roots - 1, first_root + done, count, components, crossings,
+            rows, workspace, pivot, descriptors.ptr, groups.ptr + begin,
+            instructions.ptr, shape.ptr, powers.ptr, scratch.ptr, sums.ptr);
+        CHECK_CUDA(cudaGetLastError());
+      }
+      CHECK_CUDA(cudaMemcpy2D(host_sum + done,
+                              size_t(root_count) * sizeof(*host_sum), sums.ptr,
+                              pitch, pitch, rows, cudaMemcpyDeviceToHost));
+      done += count;
+    }
+    return nullptr;
+  } catch (const std::bad_alloc &) {
+    return "out of memory";
+  }
+}
+
+// Preserve the original generic entry point for previously installed Python clients.
+extern "C" const char *fk_states_host(
+    unsigned prime, int roots, int first, int count, int components, int crossings,
+    int rows, int workspace, int states, const int *descriptors, const int *shape,
+    const unsigned *powers, unsigned long long *sum) {
+  return fk_shared_states_host(prime, roots, first, count, components, crossings,
+                               rows, workspace, states, descriptors, shape, powers, sum);
 }
