@@ -1,73 +1,222 @@
+(* Content-type: application/vnd.wolfram.mathematica *)
+
+(*** Wolfram Notebook File ***)
+(* http://www.wolfram.com/nb *)
+
+(* CreatedBy='Wolfram 15.0' *)
+
+(*CacheID: 234*)
+(* Beginning of Notebook Content *)
 Notebook[{
-Cell["Getting started with FkCompute", "Title"],
 
-Cell["Compute a trefoil invariant, reuse an inversion datum for knot 8_20, and compare the two orientations of L9n18. Open this notebook from the repository’s mathematica folder in a fresh kernel. Click an input cell and press Shift+Enter to evaluate it, working from top to bottom.", "Text"],
+Cell[CellGroupData[{
+Cell["Getting started with FkCompute", "Title",ExpressionUUID->"0e674925-8f00-4184-8268-223022bfceff"],
 
-Cell["Install and load the paclet", "Section"],
+Cell["\<\
+Compute a trefoil invariant, reuse an inversion datum for knot 8_20, and \
+compare the two orientations of L9n18. Open this notebook from the repository\
+\[CloseCurlyQuote]s mathematica folder. Click an input cell \
+and press Shift+Enter to evaluate it, working from top to bottom.\
+\>", "Text",ExpressionUUID->"659624e9-d1f7-4fbb-87a5-a8fd7bcd9dce"],
 
-Cell["You need Mathematica 12 or later and a Python environment with fkcompute installed from this checkout. To install the Python package after setting up its system dependencies, run python -m pip install . in the repository root using that environment. The first cell installs the Wolfram paclet from the archive beside this notebook, including when that version is already installed.", "Text"],
+Cell[CellGroupData[{
 
-Cell[BoxData[RowBox[{"PacletInstall", "[", RowBox[{"FileNameJoin", "[", RowBox[{"{", RowBox[{RowBox[{"NotebookDirectory", "[", "]"}], ",", "\"FkCompute.paclet\""}], "}"}], "]"}], ",", RowBox[{"ForceVersionInstall", "->", "True"}], "]"}]], "Input"],
+Cell["Install and load the paclet", "Section",ExpressionUUID->"77f5cc38-87f0-4935-92b4-8f279c3bd0b4"],
 
-Cell["Load the package in a fresh kernel. If you previously loaded an older version, quit that kernel and start again from the installation cell.", "Text"],
+Cell["\<\
+You need Mathematica 12 or later and a Python environment with fkcompute \
+installed from this checkout. To install the Python package after setting up \
+its system dependencies, run python -m pip install . in the repository root \
+using that environment. The first cell installs the Wolfram paclet from the \
+archive beside this notebook, including when that version is already \
+installed.\
+\>", "Text",ExpressionUUID->"caf4dca8-2bfc-42d8-819d-4e88ae6c8e59"],
 
-Cell[BoxData[RowBox[{"Needs", "[", "\"FkCompute`\"", "]"}]], "Input"],
+Cell[BoxData[
+ RowBox[{"fkPaclet", "=", "PacletInstall", "[",
+  RowBox[{"FileNameJoin", "[",
+   RowBox[{"{",
+    RowBox[{
+     RowBox[{"NotebookDirectory", "[", "]"}],
+     ",", "\"\<FkCompute.paclet\>\""}], "}"}], "]"}], ",",
+  RowBox[{"ForceVersionInstall", "->", "True"}], "]"}]], "Input",ExpressionUUI\
+D->"967c58e7-5501-40d4-92c8-16e4dd73c89f"],
 
-Cell["Check which Python and fkcompute versions the paclet sees. If the check fails, evaluate FkCompute`SetFkComputePythonExecutable[\"/absolute/path/to/python\"] with the path to your environment’s Python, then run the check again.", "Text"],
+Cell["\<\
+Load the package from the paclet installed by the preceding cell. This also \
+refreshes the definitions when an older version is already loaded.\
+\>", "Text",ExpressionUUID->"bbeb0f5e-6fb0-4cac-91d3-84b16fb92645"],
 
-Cell[BoxData[RowBox[{"FkCompute`FkComputeVersion", "[", "]"}]], "Input"],
+Cell[BoxData[
+ RowBox[{"Get", "[",
+   RowBox[{"FileNameJoin", "[",
+    RowBox[{"{",
+     RowBox[{RowBox[{"fkPaclet", "[", "\"Location\"", "]"}], ",",
+       "\"Kernel\"", ",", "\"FkCompute.wl\""}], "}"}], "]"}], "]"}]], "Input",ExpressionUUID->"c3057c34-02d2-4c34-9b06-26b94edb2626"],
 
-Cell["Compute a trefoil", "Section"],
+Cell["\<\
+Check which Python and fkcompute versions the paclet sees. If the check \
+fails, evaluate \
+FkCompute`SetFkComputePythonExecutable[\"/absolute/path/to/python\"] with the \
+path to your environment\[CloseCurlyQuote]s Python, then run the check again.\
+\
+\>", "Text",ExpressionUUID->"5fd7e51d-6481-4cf2-9894-2a15fbe64db3"],
 
-Cell["The braid word {1, 1, 1} applies the first braid generator three times. Closing this braid gives a trefoil. The second argument selects truncation degree 2.", "Text"],
+Cell[BoxData[
+ RowBox[{"FkCompute`FkComputeVersion", "[", "]"}]], "Input",ExpressionUUID->"1602e0b0-37a5-4e93-af9f-cb93cc16167e"]
+}, Open  ]],
 
-Cell[BoxData[RowBox[{"trefoil", "=", RowBox[{"FkCompute`FK", "[", RowBox[{RowBox[{"{", RowBox[{"1", ",", "1", ",", "1"}], "}"}], ",", "2"}], "]"}]}]], "Input"],
+Cell[CellGroupData[{
 
-Cell["For this input the result is −q √x. Check the exact expression with ordinary Wolfram Language arithmetic. The next cell should return True.", "Text"],
+Cell["Compute a trefoil", "Section",ExpressionUUID->"f5be13f3-aff4-4e1c-a2f2-b196da1c80c6"],
 
-Cell[BoxData[RowBox[{"trefoil", "===", RowBox[{RowBox[{"-", "q"}], "*", RowBox[{"Sqrt", "[", "x", "]"}]}]}]], "Input"],
+Cell["\<\
+The braid word {1, 1, 1} applies the first braid generator three times. \
+Closing this braid gives a trefoil. The second argument selects truncation \
+degree 2.\
+\>", "Text",ExpressionUUID->"501943c6-7c8d-4822-a589-df55b85bfb87"],
 
-Cell["Compute and reuse an inversion datum for knot 8_20", "Section"],
+Cell[BoxData[
+ RowBox[{"trefoil", "=",
+  RowBox[{"FkCompute`FK", "[",
+   RowBox[{
+    RowBox[{"{",
+     RowBox[{"1", ",", "1", ",", "1"}], "}"}], ",", "2"}], "]"}]}]], "Input",E\
+xpressionUUID->"5418470b-ef44-4046-a696-ed169a038028"],
 
-Cell["InversionDatum needs only the braid. Inspect the signs and the braid representative returned by the search. Pass the whole association to FK to reuse it at degrees 2 and 4.", "Text"],
+Cell["\<\
+For this input the result is \[Minus]q \[Sqrt]x. Check the exact expression \
+with ordinary Wolfram Language arithmetic. The next cell should return True.\
+\>", "Text",ExpressionUUID->"53f74c53-6b26-4537-b0d6-a72545ede442"],
 
-Cell[BoxData[RowBox[{"knot820", "=", "{", "1", ",", "1", ",", "1", ",", "-", "2", ",", "-", "1", ",", "-", "1", ",", "-", "1", ",", "-", "2", "}", ";"}]], "Input"],
+Cell[BoxData[
+ RowBox[{"trefoil", "===",
+  RowBox[{
+   RowBox[{"-", "q"}], "*",
+   RowBox[{"Sqrt", "[", "x", "]"}]}]}]], "Input",ExpressionUUID->"87e86e81-\
+c2f5-4e09-adc3-6f13d7dd0fa9"]
+}, Open  ]],
 
-Cell[BoxData[RowBox[{"datum820", "=", "FkCompute`InversionDatum", "[", "knot820", "]", ";"}]], "Input"],
+Cell[CellGroupData[{
 
-Cell[BoxData[RowBox[{"datum820", "[", "\"inversion_data\"", "]"}]], "Input"],
+Cell["Compute and reuse an inversion datum for knot 8_20", "Section",ExpressionUUID->"11c5ab29-21f7-4a72-9fcf-1997a5450866"],
 
-Cell[BoxData[RowBox[{"datum820", "[", "\"braid\"", "]"}]], "Input"],
+Cell["\<\
+InversionDatum needs only the braid. Inspect the signs and the braid \
+representative returned by the search. Pass the whole association to FK to \
+reuse it at degrees 2 and 4.\
+\>", "Text",ExpressionUUID->"aacacbe9-d74f-4b66-b776-53b591fac362"],
 
-Cell[BoxData[RowBox[{"Table", "[", "FkCompute`FK", "[", "knot820", ",", "degree", ",", "datum820", "]", ",", "{", "degree", ",", "{", "2", ",", "4", "}", "}", "]"}]], "Input"],
+Cell[BoxData[
+ RowBox[{"knot820", "=", "{", "1", ",", "1", ",", "1", ",", "-", "2", ",", "-",
+   "1", ",", "-", "1", ",", "-", "1", ",", "-", "2", "}", ";"}]], "Input",Expr\
+essionUUID->"455d7a32-e605-4caa-b25b-366d03eec9e8"],
 
-Cell["Inspect the terms and metadata", "Section"],
+Cell[BoxData[
+ RowBox[{"datum820", "=", "FkCompute`InversionDatum", "[", "knot820", "]",
+  ";"}]], "Input",ExpressionUUID->"b6fe7ad2-2d67-4ac5-ba87-93d808ebc9c5"],
 
-Cell["Request an Association when you want to inspect coefficients or reuse the computation in another program. The semicolon suppresses the full display.", "Text"],
+Cell[BoxData[
+ RowBox[{"datum820", "[", "\"\<inversion_data\>\"", "]"}]], "Input",Expression\
+UUID->"8c9bc1c8-4481-446f-9878-ea73ee90e984"],
 
-Cell[BoxData[RowBox[{RowBox[{"data", "=", RowBox[{"FkCompute`FK", "[", RowBox[{RowBox[{"{", RowBox[{"1", ",", "1", ",", "1"}], "}"}], ",", "2", ",", RowBox[{"\"ReturnType\"", "->", "\"Association\""}]}], "]"}]}], ";"}]], "Input"],
+Cell[BoxData[
+ RowBox[{"datum820", "[", "\"\<braid\>\"", "]"}]], "Input",ExpressionUUID->"746e10e0-25a1-40ff-9042-dde4d9f138da"],
 
-Cell[BoxData[RowBox[{"data", "[", "\"terms\"", "]"}]], "Input"],
+Cell[BoxData[
+ RowBox[{"Table", "[", "FkCompute`FK", "[", "knot820", ",", "degree", ",",
+  "datum820", "]", ",", "{", "degree", ",", "{", "2", ",", "4", "}", "}",
+  "]"}]], "Input",ExpressionUUID->"74e2cb70-1dfa-4ada-9dfe-bdea2b04d025"]
+}, Open  ]],
 
-Cell["The stored exponents are relative to overall power offsets. Here the half power of x comes from the metadata.", "Text"],
+Cell[CellGroupData[{
 
-Cell[BoxData[RowBox[{RowBox[{"data", "[", "\"metadata\"", "]"}], "[", "\"overall_x_powers\"", "]"}]], "Input"],
+Cell["Inspect the terms and metadata", "Section",ExpressionUUID->"567d9e4f-9b62-4f1c-ae17-532ead0572e1"],
 
-Cell["Compare both orientations of L9n18", "Section"],
+Cell["\<\
+Request an Association when you want to inspect coefficients or reuse the \
+computation in another program. The semicolon suppresses the full display.\
+\>", "Text",ExpressionUUID->"65cbad34-5d5c-491b-9cb8-1cbcfba07f19"],
 
-Cell["The labels L9n18{0} and L9n18{1} identify the two orientations. Each braid closes to a two-component link.", "Text"],
+Cell[BoxData[
+ RowBox[{
+  RowBox[{"data", "=",
+   RowBox[{"FkCompute`FK", "[",
+    RowBox[{
+     RowBox[{"{",
+      RowBox[{"1", ",", "1", ",", "1"}], "}"}], ",", "2", ",",
+     RowBox[{"\"\<ReturnType\>\"", "->", "\"\<Association\>\""}]}], "]"}]}],
+  ";"}]], "Input",ExpressionUUID->"dfe51008-ffd1-4fef-b408-1bbe662de32f"],
 
-Cell[BoxData[RowBox[{"linkBraids", "=", "Association", "[", "\"L9n18{0}\"", "->", "{", "-", "1", ",", "-", "2", ",", "-", "2", ",", "-", "2", ",", "-", "1", ",", "-", "2", ",", "-", "2", ",", "-", "2", ",", "-", "1", "}", ",", "\"L9n18{1}\"", "->", "{", "2", ",", "-", "3", ",", "2", ",", "3", ",", "1", ",", "2", ",", "-", "3", ",", "2", ",", "3", ",", "1", "}", "]", ";"}]], "Input"],
+Cell[BoxData[
+ RowBox[{"data", "[", "\"\<terms\>\"", "]"}]], "Input",ExpressionUUID->"767503ee-f057-47d0-a2c0-fb0950bce228"],
 
-Cell["InversionData enumerates the distinct valid assignments on each braid word. The next two cells count the assignments and show their signs by orientation.", "Text"],
+Cell["\<\
+The stored exponents are relative to overall power offsets. Here the half \
+power of x comes from the metadata.\
+\>", "Text",ExpressionUUID->"a263e720-b807-4992-a232-82c9188d5b2b"],
 
-Cell[BoxData[RowBox[{"linkData", "=", "Map", "[", "FkCompute`InversionData", ",", "linkBraids", "]", ";"}]], "Input"],
+Cell[BoxData[
+ RowBox[{
+  RowBox[{"data", "[", "\"\<metadata\>\"", "]"}],
+  "[", "\"\<overall_x_powers\>\"", "]"}]], "Input",ExpressionUUID->"8dc6b125-\
+f74b-4706-89f4-efa997649220"]
+}, Open  ]],
 
-Cell[BoxData[RowBox[{"Map", "[", "Length", ",", "linkData", "]"}]], "Input"],
+Cell[CellGroupData[{
 
-Cell[BoxData[RowBox[{"Map", "[", "Function", "[", "data", ",", "Lookup", "[", "data", ",", "\"inversion_data\"", "]", "]", ",", "linkData", "]"}]], "Input"],
+Cell["Compare both orientations of L9n18", "Section",ExpressionUUID->"8a2e1ef4-f0db-4fe0-a12c-e720d3416127"],
 
-Cell["Compute the degree-2 FK expression for each datum, preserving the order of the displayed signs.", "Text"],
+Cell["\<\
+The labels L9n18{0} and L9n18{1} identify the two orientations. Each braid \
+closes to a two-component link.\
+\>", "Text",ExpressionUUID->"42001b73-5f6f-4f11-935d-55738cfcba47"],
 
-Cell[BoxData[RowBox[{"Association", "@@", "Table", "[", "orientation", "->", "Table", "[", "FkCompute`FK", "[", "linkBraids", "[", "orientation", "]", ",", "2", ",", "datum", "]", ",", "{", "datum", ",", "linkData", "[", "orientation", "]", "}", "]", ",", "{", "orientation", ",", "Keys", "[", "linkBraids", "]", "}", "]"}]], "Input"]
-}, WindowTitle -> "Getting started with FkCompute", StyleDefinitions -> "Default.nb"]
+Cell[BoxData[
+ RowBox[{"linkBraids", "=", "Association", "[", "\"\<L9n18{0}\>\"", "->", "{",
+   "-", "1", ",", "-", "2", ",", "-", "2", ",", "-", "2", ",", "-", "1", ",",
+  "-", "2", ",", "-", "2", ",", "-", "2", ",", "-", "1", "}",
+  ",", "\"\<L9n18{1}\>\"", "->", "{", "2", ",", "-", "3", ",", "2", ",", "3",
+  ",", "1", ",", "2", ",", "-", "3", ",", "2", ",", "3", ",", "1", "}", "]",
+  ";"}]], "Input",ExpressionUUID->"a8d46dd8-9e09-4430-a4be-23715ed4ccb7"],
+
+Cell["\<\
+InversionData enumerates the distinct valid assignments on each braid word. \
+The next two cells count the assignments and show their signs by orientation.\
+\
+\>", "Text",ExpressionUUID->"a98e58a9-44ef-465e-9467-df6d9858eda8"],
+
+Cell[BoxData[
+ RowBox[{"linkData", "=", "Map", "[", "FkCompute`InversionData", ",",
+  "linkBraids", "]", ";"}]], "Input",ExpressionUUID->"3e9b9d29-f6f6-4984-84bf-\
+172518c1dd45"],
+
+Cell[BoxData[
+ RowBox[{"Map", "[", "Length", ",", "linkData", "]"}]], "Input",ExpressionUUID->"da72f368-ceb3-4680-ae76-0fd000ff0cf3"],
+
+Cell[BoxData[
+ RowBox[{"Map", "[", "Function", "[", "data", ",", "Lookup", "[", "data",
+  ",", "\"\<inversion_data\>\"", "]", "]", ",", "linkData", "]"}]], "Input",Ex\
+pressionUUID->"650e6b26-1b07-47dc-96b2-f1a86b3a42f8"],
+
+Cell["\<\
+Compute the degree-2 FK expression for each datum, preserving the order of \
+the displayed signs.\
+\>", "Text",ExpressionUUID->"113215ef-fcc2-4bbc-94ec-609ef1dc4002"],
+
+Cell[BoxData[
+ RowBox[{"Association", "@@", "Table", "[", "orientation", "->", "Table", "[",
+   "FkCompute`FK", "[", "linkBraids", "[", "orientation", "]", ",", "2", ",",
+  "datum", "]", ",", "{", "datum", ",", "linkData", "[", "orientation", "]", "}",
+   "]", ",", "{", "orientation", ",", "Keys", "[", "linkBraids", "]", "}",
+  "]"}]], "Input",ExpressionUUID->"573aa51e-b681-4702-8448-2a0a163ead0b"]
+}, Open  ]]
+}, Open  ]]
+},
+WindowSize->{1267.5, 1032},
+WindowMargins->{{0, Automatic}, {Automatic, 0}},
+WindowTitle->"Getting started with FkCompute",
+FrontEndVersion->"15.0 for Linux x86 (64-bit) (July 2, 2026)",
+StyleDefinitions->"Default.nb",
+ExpressionUUID->"8578ba5c-9d96-4724-96a4-85529b7dd8a7"
+]

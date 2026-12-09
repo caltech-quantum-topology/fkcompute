@@ -142,7 +142,8 @@ polynomial[data_Association] := Module[
   {meta = data["metadata"], names, vars, offsets, monomial, term, q = Global`q},
   names = Switch[meta["num_x_variables"],
     1, {"x"}, 2, {"x", "y"},
-    n_, Table[If[i <= 25, FromCharacterCode[96 + i + Boole[i >= 17]], "x" <> ToString[i]], {i, n}]
+    _, Table[If[i <= 25, FromCharacterCode[96 + i + Boole[i >= 17]], "x" <> ToString[i]],
+      {i, meta["num_x_variables"]}]
   ];
   vars = Symbol["Global`" <> #] & /@ names;
   offsets = Lookup[meta, "overall_x_powers", {}];

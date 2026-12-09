@@ -1,24 +1,26 @@
 (* Run with wolframscript -file mathematica/test_paclet.wls and fkcompute installed. *)
-archive = FileNameJoin[{DirectoryName[$InputFileName], "FkCompute.paclet"}];
-installDir = CreateDirectory[];
-installed = PacletInstall[archive, ForceVersionInstall -> True];
-If[!StringQ[installed["Location"]], Exit[1]];
-(* Reproduce the context shadowing caused by entering the function before loading. *)
-Global`InversionData;
-Quiet[Needs["FkCompute`"], {Global`InversionData::shdw, FkCompute`InversionData::shdw}];
-notebook = Get[FileNameJoin[{DirectoryName[$InputFileName], "GettingStarted.nb"}]];
+notebookDirectory = DirectoryName[$InputFileName];
+notebook = Get[FileNameJoin[{notebookDirectory, "GettingStarted.nb"}]];
 inputs = Cases[notebook, Cell[BoxData[boxes_], "Input", ___] :> boxes, Infinity];
 If[inputs === {}, Print["GettingStarted.nb has no input cells."]; Exit[1]];
-(* The first two cells install and load the paclet, as done above. *)
+
+(* Simulate a session that already loaded a version without the inversion API. *)
+Quiet[Needs["FkCompute`"]];
+If[!MemberQ[$Packages, "FkCompute`"], AppendTo[$Packages, "FkCompute`"]];
+Clear[FkCompute`InversionDatum, FkCompute`InversionData];
+Global`InversionData;
 Do[
   parsed = MakeExpression[inputs[[i]], StandardForm];
   If[!MatchQ[parsed, _HoldComplete],
     Print["Invalid input in GettingStarted.nb cell ", i]; Exit[1]];
-  notebookResult = Check[ReleaseHold[parsed], $Failed];
+  If[i == 1, parsed = parsed /. HoldPattern[NotebookDirectory[]] :> notebookDirectory];
+  notebookResult = Quiet[Check[ReleaseHold[parsed], $Failed, {Get::noopen, Lookup::invrl}],
+    {Global`InversionData::shdw, FkCompute`InversionData::shdw}];
   If[notebookResult === $Failed,
     Print["Evaluation failed in GettingStarted.nb cell ", i]; Exit[1]],
-  {i, 3, Length[inputs]}
+  {i, Length[inputs]}
 ];
+installDir = CreateDirectory[];
 config = FileNameJoin[{installDir, "trefoil.json"}];
 Export[config, <|"braid" -> {1, 1, 1}, "degree" -> 2|>, "RawJSON"];
 hopfData = FkCompute`InversionData[{1, 1}];

@@ -489,13 +489,13 @@ Needs["FkCompute"]
 Usage examples:
 .nf
 (* Basic computation *)
-res = FkCompute[{1, 1, 1}, 2];
+res = FK[{1, 1, 1}, 2];
 
 (* Symbolic computation *)
-res = FkCompute[{1, 1, 1}, 2, "Symbolic" -> True];
+res = FK[{1, 1, 1}, 2, "Symbolic" -> True];
 
 (* Configuration file execution *)
-res = FkCompute["config.yaml"];
+res = FK["config.yaml"];
 .fi
 
 .PP
